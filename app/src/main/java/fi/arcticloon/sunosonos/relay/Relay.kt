@@ -79,6 +79,10 @@ class Relay(
         }
     }
 
+    /** Suno API's last error body, shown in settings. */
+    @Volatile var lastApiError: String? = null
+        private set
+
     /** What the last upstream attempt(s) returned, e.g. "api 200" or "api 401, cdn 403". */
     @Volatile private var lastUpstream: String? = null
 
@@ -124,6 +128,16 @@ class Relay(
             // Anything that isn't audio (e.g. a JSON error with status 200) counts as a failure.
             if ((resp.code != 200 && resp.code != 206) || body == null ||
                 (type.isNotBlank() && !type.startsWith("audio") && !type.startsWith("application/octet-stream"))) {
+                // Keep Suno's reason (first bytes of the error body) so it shows in the relay log.
+                if (which == "api") {
+                    val reason = runCatching { body?.source()?.let { it.request(400); it.buffer.snapshot().utf8() } }
+                        .getOrNull().orEmpty().replace(Regex("\\s+"), " ").take(240)
+                    if (reason.isNotBlank()) {
+                        tried[tried.lastIndex] = tried.last() + " «$reason»"
+                        lastUpstream = tried.joinToString(", ")
+                        lastApiError = reason
+                    }
+                }
                 resp.close()
                 continue
             }
