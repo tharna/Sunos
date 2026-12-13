@@ -1,6 +1,5 @@
 package fi.arcticloon.sunosonos.sonos
 
-import fi.arcticloon.sunosonos.suno.Song
 import org.w3c.dom.Element
 import java.io.StringReader
 import javax.xml.parsers.DocumentBuilderFactory
@@ -19,27 +18,6 @@ object SonosXml {
 
     fun hms(seconds: Double?): String? = seconds?.toInt()?.let { s ->
         "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60)
-    }
-
-    /** DIDL-Lite metadata so the Sonos app shows title, artist, album and cover art. */
-    fun didl(song: Song, uri: String): String {
-        val duration = hms(song.durationSec)?.let { " duration=\"$it\"" } ?: ""
-        return buildString {
-            append("<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ")
-            append("xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" ")
-            append("xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" ")
-            append("xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">")
-            append("<item id=\"suno:${esc(song.id)}\" parentID=\"suno\" restricted=\"true\">")
-            append("<dc:title>${esc(song.title)}</dc:title>")
-            append("<dc:creator>${esc(song.artist)}</dc:creator>")
-            song.album?.let { append("<upnp:album>${esc(it)}</upnp:album>") }
-            song.coverUrl?.let { append("<upnp:albumArtURI>${esc(it)}</upnp:albumArtURI>") }
-            append("<upnp:class>object.item.audioItem.musicTrack</upnp:class>")
-            append("<res protocolInfo=\"http-get:*:audio/mpeg:*\"$duration>${esc(uri)}</res>")
-            append("<desc id=\"cdudn\" nameSpace=\"urn:schemas-rinconnetworks-com:metadata-1-0/\">")
-            append("RINCON_AssociatedZPUDN</desc>")
-            append("</item></DIDL-Lite>")
-        }
     }
 
     /** Metadata for a live stream, so Sonos treats it as a radio station. */

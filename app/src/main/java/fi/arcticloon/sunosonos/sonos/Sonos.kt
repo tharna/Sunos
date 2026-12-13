@@ -3,7 +3,6 @@ package fi.arcticloon.sunosonos.sonos
 import android.content.Context
 import android.net.wifi.WifiManager
 import fi.arcticloon.sunosonos.App
-import fi.arcticloon.sunosonos.suno.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -66,31 +65,6 @@ class Sonos(private val context: Context) {
         }
         emptyList()
     }
-
-    /** Replace the queue with these songs and start playing (or append with [append]). */
-    suspend fun playSongs(room: Room, songs: List<Song>, uriFor: (Song) -> String, append: Boolean = false) =
-        withContext(Dispatchers.IO) {
-            require(songs.isNotEmpty()) { "Nothing to play" }
-            val ip = room.coordinatorIp
-            if (!append) soap(ip, AVT_PATH, AVT, "RemoveAllTracksFromQueue", "InstanceID" to "0")
-            for (song in songs) {
-                val uri = uriFor(song)
-                soap(ip, AVT_PATH, AVT, "AddURIToQueue",
-                    "InstanceID" to "0",
-                    "EnqueuedURI" to uri,
-                    "EnqueuedURIMetaData" to SonosXml.didl(song, uri),
-                    "DesiredFirstTrackNumberEnqueued" to "0",
-                    "EnqueueAsNext" to "0")
-            }
-            if (!append) {
-                soap(ip, AVT_PATH, AVT, "SetAVTransportURI",
-                    "InstanceID" to "0",
-                    "CurrentURI" to "x-rincon-queue:${room.coordinatorUuid}#0",
-                    "CurrentURIMetaData" to "")
-                soap(ip, AVT_PATH, AVT, "Seek", "InstanceID" to "0", "Unit" to "TRACK_NR", "Target" to "1")
-                play(room)
-            }
-        }
 
     /** Play a live stream (capture mode) as a radio station. */
     suspend fun playStream(room: Room, uri: String, title: String) = withContext(Dispatchers.IO) {

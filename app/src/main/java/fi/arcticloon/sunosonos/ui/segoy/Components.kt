@@ -44,7 +44,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -61,7 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------------------
@@ -223,13 +221,6 @@ fun SgRow(
     Hairline()
 }
 
-/** Cover art square; a flat surface block when there's none. */
-@Composable
-fun SgCover(url: String?, size: Dp = 44.dp) {
-    val mod = Modifier.size(size).clip(RoundedCornerShape(Sg.radius.radiusSm)).background(Sg.colors.surfaceRaised)
-    if (url != null) AsyncImage(url, contentDescription = null, modifier = mod, contentScale = ContentScale.Crop)
-    else Box(mod)
-}
 
 // ---------------------------------------------------------------------------
 // Empty, spinner, notice

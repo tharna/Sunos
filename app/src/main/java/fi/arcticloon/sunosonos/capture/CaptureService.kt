@@ -33,8 +33,8 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 
 /**
- * Records this app's own playback (Suno's web player in our WebView) with Android's
- * playback capture, encodes it to AAC and publishes ADTS frames to [LiveStream], which the
+ * Records the Suno app's playback (or any app that allows it) with Android's playback
+ * capture, encodes it to AAC and publishes ADTS frames to [LiveStream], which the
  * relay serves to the speaker at /live.aac. Needs the user's one-time "start recording or
  * casting" consent (media projection) and the record-audio permission.
  */
@@ -106,7 +106,7 @@ class CaptureService : Service() {
                     addMatchingUsage(AudioAttributes.USAGE_GAME)
                     addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 } else {
-                    addMatchingUid(Process.myUid())            // only this app: Suno's player in our WebView
+                    addMatchingUid(Process.myUid())
                 }
             }.build()
             val format = AudioFormat.Builder()

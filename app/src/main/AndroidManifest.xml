@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
-    <!-- Find the Suno app (or a browser) to open suno.com links in -->
+    <!-- Find the installed Suno app (it handles suno.com links) -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -39,26 +39,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share a song from the Suno app or browser: "Play on Sonos" -->
+            <!-- Share from the Suno app: "Cast to Sonos" starts casting -->
             <intent-filter android:label="@string/share_label">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
-            </intent-filter>
-            <!-- Open suno.com song links directly -->
-            <intent-filter android:label="@string/share_label">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="suno.com" android:pathPrefix="/song/" />
-                <data android:scheme="https" android:host="suno.com" android:pathPrefix="/s/" />
-            </intent-filter>
-            <!-- Return link shown after "Sign in with Suno" finishes in the browser -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="sunos" android:host="signed-in" />
             </intent-filter>
         </activity>
 
