@@ -2,10 +2,14 @@
 
 Browse your Suno songs, albums and playlists on your phone and play them directly on a Sonos speaker (built for an Arc Gen 1). No downloads and no Sonos music-service registration.
 
+## Look
+
+The app follows the [Segoy design system](https://github.com/tharna/segoy/tree/main/design-system): a terminal you can use with one thumb. It uses JetBrains Mono, `[ bracket ]` buttons, glyph rows (`›` `▸` `✓` `✗` `※`), docked text tabs and bottom sheets, with one colour per meaning. The theme follows the system (`phosphor` when dark, `daylight` when light), and you can pin either in settings. `SegoyTokens.kt` is vendored unchanged from segoy@a46ec1b in `app/src/main/java/segoy/tokens/`. JetBrains Mono is bundled under the SIL Open Font License (`licenses/`).
+
 ## Features
 
 * **Library:** Songs (newest first, load more), Albums and Playlists, with cover art. Tap to play from that song onward, use the queue button to add a song to the queue, or use Play all / Shuffle.
-* **Share to play:** in the Suno app or a browser, tap **Share → Play on Sonos** (or open a `suno.com/song/…` link) and it starts on the Arc.
+* **Share to play:** in the Suno app or a browser, tap **Share → Play on Sonos**, or open a `suno.com/song/…` or `suno.com/s/…` link, and it starts on the Arc.
 * **Now playing bar:** title, art, play/pause, next/previous and volume, updated from the speaker every 3 s. The Sonos app stays in sync because it's a normal Sonos queue.
 * **Speaker picker:** finds your speakers on the Wi-Fi (SSDP plus Sonos zone topology). It skips the sub and surrounds, and commands go to the group coordinator.
 * **Two relay modes:**
@@ -30,16 +34,28 @@ Sonos speakers can't send an auth header, so the relay adds your Suno token. It 
 
 Install the APK on the phone and allow installs from that source.
 
+## Sign in with Suno
+
+Suno has no self-serve API keys, so the app signs in the same way MCP clients like Claude's Suno connector do:
+
+1. It reads the sign-in details that Suno's MCP server (`https://api.suno.com/mcp`) publishes (RFC 9728 / RFC 8414).
+2. It registers itself with Suno's sign-in server through dynamic client registration (RFC 7591).
+3. It opens your browser to Suno's sign-in page (authorization code + PKCE), asking only for library scopes.
+4. Suno redirects to a one-off server inside the app at `http://127.0.0.1:8788/callback`, and the app trades the code for tokens. Tokens refresh automatically.
+
+Library data then comes from Suno's own MCP tools: `library-list`, `albums-list`, `albums-list-clips`, `playlists-list`, `playlists-list-clips` and `audio-retrieve`.
+
+If Suno's sign-in server refuses to register new apps, the app says so. You can still paste a token by hand under *settings → show advanced*.
+
 ## First run
 
-1. Settings → paste your **Suno token** (a user token with `library:read`). Without it, share-to-play still works for songs on the public CDN.
-2. Check the **Suno API base URL** against Suno's API docs.
-3. Pick the Arc from the speaker chip at the top.
+1. Settings → **[ Sign in with Suno ]** and finish in the browser. Share-to-play works without signing in.
+2. Tap **speaker** at the top and pick the Arc.
 
 ## Before trusting it
 
-* **Endpoints:** only `GET /v0/audio/{id}/stream` is confirmed. The library, album and playlist paths in `suno/SunoClient.kt → Endpoints` are guesses that follow the same pattern, so fix them there.
-* **Token storage:** the token is kept in app-private SharedPreferences. Move it to the Android Keystore before giving the app to anyone else.
+* **Audio stream:** the relay tries `GET /v0/audio/{id}/stream` with your sign-in token first, then falls back to Suno's public CDN.
+* **Token storage:** sign-in tokens are kept in app-private SharedPreferences. Move it to the Android Keystore before giving the app to anyone else.
 * **Signing:** CI builds a debug-signed APK. Add your own keystore for a real release.
 * **Battery:** the built-in relay holds Wi-Fi and wake locks while it runs. Stop it from the notification, or use the external relay.
 
@@ -47,8 +63,10 @@ Install the APK on the phone and allow installs from that source.
 
 ```
 app/src/main/java/fi/arcticloon/sunosonos/
-  suno/    SunoClient.kt (API), Models.kt (Song, parseSongId)
+  suno/    SunoAuth.kt + OAuthLogic.kt (sign-in), SunoClient.kt + McpLogic.kt (Suno MCP tools),
+           Models.kt (Song, link parsing), ShareLinks.kt (short-link resolving)
   sonos/   Sonos.kt (discovery + SOAP control), SonosXml.kt (DIDL, SOAP, topology parsing)
   relay/   Relay.kt (NanoHTTPD stream proxy), RelayService.kt (foreground service)
-  ui/      MainViewModel.kt, Screens.kt (Compose)
+  ui/      MainViewModel.kt, Screens.kt; ui/segoy/ (Segoy theme and components)
+segoy/tokens/SegoyTokens.kt   vendored design tokens (don't edit)
 ```

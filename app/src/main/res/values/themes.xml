@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Segoy phosphor ground while the app starts; Compose takes over the theme after that. -->
     <style name="Theme.SunoSonos" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF0E1116</item>
-        <item name="android:statusBarColor">#FF0E1116</item>
-        <item name="android:navigationBarColor">#FF0E1116</item>
+        <item name="android:windowBackground">#FF070A08</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

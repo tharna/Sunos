@@ -20,13 +20,18 @@ import java.net.Inet4Address
  * The relay adds the Suno token, passes Range through (so seeking works), and streams
  * the audio without storing it. If the API refuses a song, it falls back to the public CDN.
  */
-class Relay(port: Int, private val settings: Settings) : NanoHTTPD(port) {
+class Relay(
+    port: Int,
+    private val settings: Settings,
+    /** Called before using the token, so an expiring sign-in is refreshed first. */
+    private val beforeApi: () -> Unit = {},
+) : NanoHTTPD(port) {
 
     private val passHeaders = listOf("Content-Range", "Accept-Ranges", "Last-Modified", "ETag")
 
     fun upstreams(id: String): List<Pair<String, String?>> = buildList {
-        if (settings.sunoToken.isNotBlank()) {
-            add(settings.sunoApiBase + Endpoints.STREAM.format(id) to "Bearer ${settings.sunoToken}")
+        if (settings.accessToken.isNotBlank()) {
+            add(settings.apiBase + Endpoints.STREAM.format(id) to "Bearer ${settings.accessToken}")
         }
         add("${settings.sunoCdnBase}/$id.mp3" to null)
     }
@@ -42,6 +47,7 @@ class Relay(port: Int, private val settings: Settings) : NanoHTTPD(port) {
         // NanoHTTPD lower-cases incoming header names.
         val range = session.headers["range"]
 
+        if (settings.accessToken.isNotBlank()) runCatching(beforeApi)
         for ((url, auth) in upstreams(id)) {
             val req = Request.Builder().url(url).apply {
                 range?.let { header("Range", it) }

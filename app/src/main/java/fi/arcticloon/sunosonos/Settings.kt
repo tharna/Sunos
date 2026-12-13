@@ -1,42 +1,90 @@
 package fi.arcticloon.sunosonos
 
 import android.content.Context
+import androidx.core.content.edit
 
 /**
- * App settings. The Suno token is kept in app-private storage. For a scaffold this is
- * fine; move it to the Android Keystore before sharing the app with anyone.
+ * App settings and the Suno sign-in. Kept in app-private storage, which suits a personal
+ * app. Move the tokens to the Android Keystore before giving the app to anyone else.
  */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    var sunoToken: String
-        get() = prefs.getString("suno_token", "") ?: ""
-        set(v) = prefs.edit().putString("suno_token", v.trim()).apply()
+    private fun str(key: String, default: String = "") = prefs.getString(key, default) ?: default
+    private fun put(key: String, value: String?) = prefs.edit { putString(key, value) }
 
-    /** Check against Suno's API docs. */
-    var sunoApiBase: String
-        get() = prefs.getString("suno_api_base", "https://api.suno.com") ?: ""
-        set(v) = prefs.edit().putString("suno_api_base", v.trim().trimEnd('/')).apply()
+    // --- Suno -------------------------------------------------------------------
+    /** Suno's MCP server: sign-in is discovered from it and library data comes through it. */
+    var mcpUrl: String
+        get() = str("mcp_url", "https://api.suno.com/mcp")
+        set(v) = put("mcp_url", v.trim().trimEnd('/'))
+
+    /** Origin of the MCP server, used for the audio stream endpoint. */
+    val apiBase: String get() = Regex("^https?://[^/]+").find(mcpUrl)?.value ?: "https://api.suno.com"
 
     var sunoCdnBase: String
-        get() = prefs.getString("suno_cdn_base", "https://cdn1.suno.ai") ?: ""
-        set(v) = prefs.edit().putString("suno_cdn_base", v.trim().trimEnd('/')).apply()
+        get() = str("suno_cdn_base", "https://cdn1.suno.ai")
+        set(v) = put("suno_cdn_base", v.trim().trimEnd('/'))
 
-    /** Room name of the chosen Sonos speaker, e.g. "Living Room". */
+    /** Current access token: from "Sign in with Suno", or pasted manually. */
+    var accessToken: String
+        get() = str("access_token")
+        set(v) = put("access_token", v.trim())
+
+    var refreshToken: String
+        get() = str("refresh_token")
+        set(v) = put("refresh_token", v)
+
+    /** Epoch millis; 0 = unknown. */
+    var tokenExpiresAt: Long
+        get() = prefs.getLong("token_expires_at", 0)
+        set(v) = prefs.edit { putLong("token_expires_at", v) }
+
+    var oauthClientId: String
+        get() = str("oauth_client_id")
+        set(v) = put("oauth_client_id", v)
+
+    var oauthClientSecret: String
+        get() = str("oauth_client_secret")
+        set(v) = put("oauth_client_secret", v)
+
+    var oauthTokenEndpoint: String
+        get() = str("oauth_token_endpoint")
+        set(v) = put("oauth_token_endpoint", v)
+
+    /** The redirect URI the client was registered with; a new one needs a new registration. */
+    var oauthRedirectUri: String
+        get() = str("oauth_redirect_uri")
+        set(v) = put("oauth_redirect_uri", v)
+
+    val signedIn: Boolean get() = accessToken.isNotBlank()
+    val canRefresh: Boolean get() = refreshToken.isNotBlank() && oauthTokenEndpoint.isNotBlank()
+
+    fun signOut() = prefs.edit {
+        remove("access_token"); remove("refresh_token"); remove("token_expires_at")
+    }
+
+    // --- Sonos / relay --------------------------------------------------------------
     var speakerRoom: String
-        get() = prefs.getString("speaker_room", "") ?: ""
-        set(v) = prefs.edit().putString("speaker_room", v).apply()
+        get() = str("speaker_room")
+        set(v) = put("speaker_room", v)
 
-    /** true: relay runs inside this app. false: use an external relay (e.g. the Pi/Docker one). */
+    /** true: relay runs inside this app. false: use an external relay (the suno-sonos Docker one). */
     var builtInRelay: Boolean
         get() = prefs.getBoolean("builtin_relay", true)
-        set(v) = prefs.edit().putBoolean("builtin_relay", v).apply()
+        set(v) = prefs.edit { putBoolean("builtin_relay", v) }
 
     var externalRelayUrl: String
-        get() = prefs.getString("external_relay", "") ?: ""
-        set(v) = prefs.edit().putString("external_relay", v.trim().trimEnd('/')).apply()
+        get() = str("external_relay")
+        set(v) = put("external_relay", v.trim().trimEnd('/'))
 
     var relayPort: Int
         get() = prefs.getInt("relay_port", 8787)
-        set(v) = prefs.edit().putInt("relay_port", v).apply()
+        set(v) = prefs.edit { putInt("relay_port", v) }
+
+    // --- Look -----------------------------------------------------------------
+    /** "system" (phosphor when dark, daylight when light), "phosphor" or "daylight". */
+    var theme: String
+        get() = str("theme", "system")
+        set(v) = put("theme", v)
 }

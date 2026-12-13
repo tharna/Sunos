@@ -2,24 +2,27 @@ package fi.arcticloon.sunosonos
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fi.arcticloon.sunosonos.ui.MainScreen
 import fi.arcticloon.sunosonos.ui.MainViewModel
+import fi.arcticloon.sunosonos.ui.segoy.SegoyTheme
+import fi.arcticloon.sunosonos.ui.segoy.Sg
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         }
@@ -27,11 +30,15 @@ class MainActivity : ComponentActivity() {
 
         val settings = (application as App).settings
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Color(0xFF7FD1C7),
-                background = Color(0xFF0E1116),
-                surface = Color(0xFF0E1116),
-            )) {
+            val state by vm.state.collectAsStateWithLifecycle()
+            SegoyTheme(state.theme) {
+                val dark = Sg.colors.isDark
+                DisposableEffect(dark) {
+                    val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                    else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                    onDispose { }
+                }
                 MainScreen(vm, settings)
             }
         }
@@ -46,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         val text = when (intent?.action) {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_VIEW -> intent.dataString?.takeUnless { it.startsWith("sunos:") } // sign-in return link
             else -> null
         } ?: return
         vm.playShared(text)

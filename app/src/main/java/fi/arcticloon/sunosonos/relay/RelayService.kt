@@ -43,7 +43,9 @@ class RelayService : Service() {
 
         if (relay == null) {
             val app = application as App
-            relay = Relay(app.settings.relayPort, app.settings).also {
+            relay = Relay(app.settings.relayPort, app.settings) {
+                kotlinx.coroutines.runBlocking { app.auth.refreshIfNeeded() }
+            }.also {
                 it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             }
             acquireLocks()

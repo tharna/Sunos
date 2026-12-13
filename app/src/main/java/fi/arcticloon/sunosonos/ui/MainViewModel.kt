@@ -35,15 +35,23 @@ data class UiState(
     val loading: Boolean = false,
     val busy: Boolean = false,
     val nowPlaying: NowPlaying? = null,
-    val message: String? = null,
+    val notice: Notice? = null,
+    val signedIn: Boolean = false,
+    val signingIn: Boolean = false,
+    val theme: String = "system",
+    val relayRunning: Boolean = false,
 )
+
+enum class NoticeKind { Ok, Err, Info }
+data class Notice(val text: String, val kind: NoticeKind)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = (app as App).settings
-    private val suno = SunoClient(settings)
+    private val auth = (app as App).auth
+    private val suno = SunoClient(settings, auth)
     private val sonos = Sonos(app)
 
-    private val _state = MutableStateFlow(UiState())
+    private val _state = MutableStateFlow(UiState(signedIn = settings.signedIn, theme = settings.theme))
     val state: StateFlow<UiState> = _state
 
     val hasToken get() = suno.hasToken
@@ -52,6 +60,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshRooms()
         if (suno.hasToken) loadSongs()
         pollNowPlaying()
+        viewModelScope.launch { RelayService.running.collect { r -> _state.update { it.copy(relayRunning = r) } } }
+    }
+
+    // --- Suno sign-in --------------------------------------------------------------
+    fun signIn() = launchSafe {
+        _state.update { it.copy(signingIn = true) }
+        try {
+            auth.signIn()
+            _state.update { it.copy(signedIn = true) }
+            notify("Signed in to Suno", NoticeKind.Ok)
+            loadSongs()
+        } finally {
+            _state.update { it.copy(signingIn = false) }
+        }
+    }
+
+    fun signOut() {
+        settings.signOut()
+        _state.update { it.copy(signedIn = false, songs = emptyList(), albums = emptyList(), playlists = emptyList()) }
+        notify("Signed out of Suno", NoticeKind.Info)
+    }
+
+    /** A token pasted by hand (advanced). */
+    fun useManualToken(token: String) {
+        settings.accessToken = token
+        settings.refreshToken = ""
+        settings.tokenExpiresAt = 0
+        _state.update { it.copy(signedIn = settings.signedIn) }
+    }
+
+    fun setTheme(theme: String) {
+        settings.theme = theme
+        _state.update { it.copy(theme = theme) }
     }
 
     // --- speakers ----------------------------------------------------------
@@ -63,7 +104,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ?: rooms.firstOrNull { it.name.contains("arc", ignoreCase = true) }
                 ?: rooms.singleOrNull()
             _state.update { it.copy(rooms = rooms, room = chosen) }
-            if (rooms.isEmpty()) toast("No Sonos speakers found. Is the phone on the same Wi-Fi?")
+            if (rooms.isEmpty()) notify("No Sonos speakers found. Is the phone on the same Wi-Fi?", NoticeKind.Err)
         } finally {
             _state.update { it.copy(discovering = false) }
         }
@@ -108,12 +149,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun addToQueue(song: Song) = launchSafe {
         val (room, base) = prepare()
         sonos.playSongs(room, listOf(song), { "$base/stream/${it.id}.mp3" }, append = true)
-        toast("Added “${song.title}”")
+        notify("Added “${song.title}” to the queue", NoticeKind.Ok)
     }
 
     /** Text shared from the Suno app / a suno.com link. */
     fun playShared(text: String) = launchSafe {
-        val id = resolveSongId(text) ?: return@launchSafe toast("Couldn't find a Suno song in: ${text.take(80)}")
+        val id = resolveSongId(text) ?: return@launchSafe notify("Couldn't find a Suno song in: ${text.take(80)}", NoticeKind.Err)
         val song = if (suno.hasToken) runCatching { suno.song(id) }.getOrElse { Song.bare(id) } else Song.bare(id)
         if (_state.value.room == null) {
             // Discovery may still be running right after launch.
@@ -123,12 +164,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun playNow(songs: List<Song>) {
-        if (songs.isEmpty()) return toast("Nothing to play")
+        if (songs.isEmpty()) return notify("Nothing to play", NoticeKind.Err)
         _state.update { it.copy(busy = true) }
         try {
             val (room, base) = prepare()
             sonos.playSongs(room, songs, { "$base/stream/${it.id}.mp3" })
-            toast("Playing ${songs.size} song${if (songs.size == 1) "" else "s"} on ${room.name}")
+            notify("Playing ${songs.size} song${if (songs.size == 1) "" else "s"} on ${room.name}", NoticeKind.Ok)
             refreshNowPlaying()
         } finally {
             _state.update { it.copy(busy = false) }
@@ -184,11 +225,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- settings / messages -----------------------------------------------
     fun settingsChanged() {
+        _state.update { it.copy(signedIn = settings.signedIn) }
         if (suno.hasToken && _state.value.songs.isEmpty()) loadSongs()
     }
 
-    fun consumeMessage() = _state.update { it.copy(message = null) }
-    private fun toast(msg: String) = _state.update { it.copy(message = msg) }
+    fun dismissNotice() = _state.update { it.copy(notice = null) }
+    private fun notify(msg: String, kind: NoticeKind) = _state.update { it.copy(notice = Notice(msg, kind)) }
 
     private fun launchSafe(block: suspend () -> Unit) = viewModelScope.launch {
         try {
@@ -196,7 +238,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            toast(e.message ?: e.javaClass.simpleName)
+            notify(e.message ?: e.javaClass.simpleName, NoticeKind.Err)
         }
     }
 }

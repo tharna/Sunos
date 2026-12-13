@@ -1,7 +1,7 @@
 package fi.arcticloon.sunosonos.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,54 +9,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speaker
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,119 +29,114 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import fi.arcticloon.sunosonos.Settings
-import fi.arcticloon.sunosonos.relay.RelayService
 import fi.arcticloon.sunosonos.suno.Collection
 import fi.arcticloon.sunosonos.suno.Song
+import fi.arcticloon.sunosonos.ui.segoy.Hairline
+import fi.arcticloon.sunosonos.ui.segoy.Sg
+import fi.arcticloon.sunosonos.ui.segoy.SgBadge
+import fi.arcticloon.sunosonos.ui.segoy.SgButton
+import fi.arcticloon.sunosonos.ui.segoy.SgButtonKind
+import fi.arcticloon.sunosonos.ui.segoy.SgCover
+import fi.arcticloon.sunosonos.ui.segoy.SgEmpty
+import fi.arcticloon.sunosonos.ui.segoy.SgField
+import fi.arcticloon.sunosonos.ui.segoy.SgLabel
+import fi.arcticloon.sunosonos.ui.segoy.SgNotice
+import fi.arcticloon.sunosonos.ui.segoy.SgOption
+import fi.arcticloon.sunosonos.ui.segoy.SgPage
+import fi.arcticloon.sunosonos.ui.segoy.SgRow
+import fi.arcticloon.sunosonos.ui.segoy.SgSheet
+import fi.arcticloon.sunosonos.ui.segoy.SgSpinner
+import fi.arcticloon.sunosonos.ui.segoy.SgStatusLine
+import fi.arcticloon.sunosonos.ui.segoy.SgTabs
+import fi.arcticloon.sunosonos.ui.segoy.SgText
+import fi.arcticloon.sunosonos.ui.segoy.SgToggle
+import fi.arcticloon.sunosonos.ui.segoy.SgTone
+import fi.arcticloon.sunosonos.ui.segoy.StatusItem
+import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
+private sealed interface SheetState {
+    data object Speakers : SheetState
+    data class SongActions(val songs: List<Song>, val index: Int) : SheetState
+    data class CollectionActions(val item: Collection, val isAlbum: Boolean) : SheetState
+}
+
 @Composable
 fun MainScreen(vm: MainViewModel, settings: Settings) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var showSettings by rememberSaveable { mutableStateOf(!vm.hasToken) }
+    var showSettings by rememberSaveable { mutableStateOf(!settings.signedIn) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val snackbar = remember { SnackbarHostState() }
+    var sheet by remember { mutableStateOf<SheetState?>(null) }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { snackbar.showSnackbar(it); vm.consumeMessage() }
-    }
+    // Notices clear themselves after a few seconds; tapping clears them at once.
+    LaunchedEffect(state.notice) { if (state.notice != null) { delay(4000); vm.dismissNotice() } }
 
     if (showSettings) {
-        SettingsScreen(settings, vm, onClose = { showSettings = false; vm.settingsChanged() })
+        SettingsScreen(settings, state, vm, onClose = { showSettings = false; vm.settingsChanged() })
         return
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Suno → Sonos") },
-                actions = {
-                    RoomPicker(state, vm)
-                    IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
-                },
-            )
-        },
-        bottomBar = { NowPlayingBar(state, vm) },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (state.busy || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            TabRow(selectedTabIndex = tab) {
-                listOf("Songs", "Albums", "Playlists").forEachIndexed { i, label ->
-                    Tab(selected = tab == i, onClick = {
-                        tab = i
-                        if (i == 1 && state.albums.isEmpty()) vm.loadAlbums()
-                        if (i == 2 && state.playlists.isEmpty()) vm.loadPlaylists()
-                    }, text = { Text(label) })
-                }
-            }
-            when (tab) {
-                0 -> SongList(state, vm)
-                1 -> CollectionList(state.albums, onPlay = vm::playAlbum, onRefresh = vm::loadAlbums)
-                else -> CollectionList(state.playlists, onPlay = vm::playPlaylist, onRefresh = vm::loadPlaylists)
-            }
-        }
-    }
-}
+    SgPage {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Header(state, onSpeakers = { sheet = SheetState.Speakers }, onSettings = { showSettings = true })
+            state.notice?.let { NoticeBar(it, vm::dismissNotice) }
+            if (state.busy) SgSpinner("Starting playback…", work = true)
 
-@Composable
-private fun RoomPicker(state: UiState, vm: MainViewModel) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        AssistChip(
-            onClick = { open = true },
-            label = { Text(state.room?.name ?: if (state.discovering) "Searching…" else "No speaker") },
-            leadingIcon = { Icon(Icons.Default.Speaker, null, Modifier.size(18.dp)) },
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            state.rooms.forEach { room ->
-                DropdownMenuItem(text = { Text(room.name) }, onClick = { vm.selectRoom(room); open = false })
+            Box(Modifier.weight(1f)) {
+                when (tab) {
+                    0 -> SongList(state, vm, onActions = { list, i -> sheet = SheetState.SongActions(list, i) })
+                    1 -> CollectionList(state, state.albums, "no albums yet", vm::loadAlbums, vm::signIn) {
+                        sheet = SheetState.CollectionActions(it, isAlbum = true)
+                    }
+                    else -> CollectionList(state, state.playlists, "no playlists yet", vm::loadPlaylists, vm::signIn) {
+                        sheet = SheetState.CollectionActions(it, isAlbum = false)
+                    }
+                }
             }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("Search again") },
-                leadingIcon = { Icon(Icons.Default.Refresh, null) },
-                onClick = { vm.refreshRooms(); open = false },
-            )
+            NowPlayingPanel(state, vm)
+            SgTabs(listOf("songs", "albums", "playlists"), tab) { i ->
+                tab = i
+                if (state.signedIn && i == 1 && state.albums.isEmpty()) vm.loadAlbums()
+                if (state.signedIn && i == 2 && state.playlists.isEmpty()) vm.loadPlaylists()
+            }
         }
-    }
-}
 
-@Composable
-private fun SongList(state: UiState, vm: MainViewModel) {
-    if (state.songs.isEmpty()) {
-        EmptyHint(if (state.loading) "Loading your songs…" else "No songs yet. Check your token in Settings, or share a song link from the Suno app.") {
-            vm.loadSongs()
-        }
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.playList(state.songs) }) {
-                    Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(4.dp)); Text("Play all")
+        when (val s = sheet) {
+            null -> Unit
+            SheetState.Speakers -> SgSheet("Play on", onClose = { sheet = null }) {
+                if (state.discovering) SgSpinner("Searching for speakers…")
+                state.rooms.forEachIndexed { i, room ->
+                    SgOption(i + 1, room.name, selected = room.uuid == state.room?.uuid,
+                        meta = if (room.coordinatorUuid != room.uuid) "grouped" else null) {
+                        vm.selectRoom(room); sheet = null
+                    }
                 }
-                OutlinedButton(onClick = { vm.playList(state.songs, shuffle = true) }) {
-                    Icon(Icons.Default.Shuffle, null); Spacer(Modifier.width(4.dp)); Text("Shuffle")
+                if (!state.discovering && state.rooms.isEmpty()) SgEmpty("no speakers on this wi-fi")
+                Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2)) {
+                    SgButton("Search again", { vm.refreshRooms() })
                 }
             }
-        }
-        itemsIndexed(state.songs, key = { _, s -> s.id }) { index, song ->
-            SongRow(song, onPlay = { vm.playList(state.songs, start = index) }, onQueue = { vm.addToQueue(song) })
-        }
-        if (state.songsCursor != null) {
-            item {
-                OutlinedButton(onClick = { vm.loadSongs(more = true) }, Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text("Load more")
+            is SheetState.SongActions -> {
+                val song = s.songs[s.index]
+                SgSheet(song.title, onClose = { sheet = null }) {
+                    SgOption(1, "Play from here", meta = "the rest of the list follows") {
+                        vm.playList(s.songs, start = s.index); sheet = null
+                    }
+                    SgOption(2, "Play only this song") { vm.playList(listOf(song)); sheet = null }
+                    SgOption(3, "Add to queue") { vm.addToQueue(song); sheet = null }
+                }
+            }
+            is SheetState.CollectionActions -> SgSheet(s.item.name, onClose = { sheet = null }) {
+                SgOption(1, "Play") {
+                    if (s.isAlbum) vm.playAlbum(s.item) else vm.playPlaylist(s.item); sheet = null
+                }
+                SgOption(2, "Shuffle") {
+                    if (s.isAlbum) vm.playAlbum(s.item, shuffle = true) else vm.playPlaylist(s.item, shuffle = true)
+                    sheet = null
                 }
             }
         }
@@ -184,156 +144,239 @@ private fun SongList(state: UiState, vm: MainViewModel) {
 }
 
 @Composable
-private fun SongRow(song: Song, onPlay: () -> Unit, onQueue: () -> Unit) {
+private fun Header(state: UiState, onSpeakers: () -> Unit, onSettings: () -> Unit) {
+    val c = Sg.colors
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = Sg.space.space4, end = Sg.space.space1),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(song.coverUrl, 52)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-            Text(listOfNotNull(song.artist, song.durationSec?.let(::mmss)).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SgText("sunos", style = Sg.title, color = c.fgStrong, modifier = Modifier.weight(1f))
+        SgButton("speaker", onSpeakers, kind = SgButtonKind.Ghost)
+        SgButton("settings", onSettings, kind = SgButtonKind.Ghost)
+    }
+    SgStatusLine(listOf(
+        StatusItem("on", state.room?.name ?: if (state.discovering) "searching…" else "! no speaker",
+            if (state.room == null && !state.discovering) c.warn else c.prompt),
+        StatusItem("relay", if (state.relayRunning) "on" else "off", if (state.relayRunning) c.ok else null),
+        StatusItem("suno", if (state.signedIn) "signed in" else "! signed out", if (state.signedIn) null else c.warn),
+    ))
+    Hairline()
+}
+
+@Composable
+private fun NoticeBar(n: Notice, onDismiss: () -> Unit) {
+    val tone = when (n.kind) { NoticeKind.Ok -> SgTone.Ok; NoticeKind.Err -> SgTone.Err; NoticeKind.Info -> SgTone.Neutral }
+    SgNotice(n.text, tone, onDismiss = onDismiss)
+}
+
+@Composable
+private fun SongList(state: UiState, vm: MainViewModel, onActions: (List<Song>, Int) -> Unit) {
+    if (!state.signedIn) {
+        SgEmpty("not signed in to suno. share a song from the suno app to play it, or sign in to browse.",
+            "Sign in") { vm.signIn() }
+        return
+    }
+    if (state.songs.isEmpty()) {
+        if (state.loading) SgSpinner("Loading your songs…", work = true)
+        else SgEmpty("no songs yet", "Retry") { vm.loadSongs() }
+        return
+    }
+    val playingTitle = state.nowPlaying?.title
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(
+                Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space3),
+                horizontalArrangement = Arrangement.spacedBy(Sg.space.space2),
+            ) {
+                SgButton("Play all", { vm.playList(state.songs) }, kind = SgButtonKind.Primary)
+                SgButton("Shuffle", { vm.playList(state.songs, shuffle = true) })
+            }
+            Hairline()
         }
-        IconButton(onClick = onQueue) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") }
+        itemsIndexed(state.songs, key = { _, s -> s.id }) { index, song ->
+            val playing = playingTitle != null && playingTitle == song.title
+            SgRow(
+                title = song.title,
+                glyph = if (playing) "▸" else "›",
+                glyphColor = if (playing) Sg.colors.claude else Sg.colors.fgMuted,
+                meta = listOfNotNull(song.artist, song.durationSec?.let(::mmss), if (playing) "playing" else null)
+                    .joinToString(" · "),
+                leading = { SgCover(song.coverUrl, 40.dp) },
+                state = if (playing) "playing" else null,
+                onLongClick = { onActions(state.songs, index) },
+                onClick = { vm.playList(state.songs, start = index) },
+            )
+        }
+        item {
+            when {
+                state.loading -> SgSpinner("Loading more…", work = true)
+                state.songsCursor != null -> Row(Modifier.padding(Sg.space.space4)) {
+                    SgButton("Load more", { vm.loadSongs(more = true) })
+                }
+            }
+            SgText("tap a song to play from there · long-press for more", style = Sg.small,
+                color = Sg.colors.fgMuted, modifier = Modifier.padding(Sg.space.space4))
+        }
     }
 }
 
 @Composable
-private fun CollectionList(list: List<Collection>, onPlay: (Collection, Boolean) -> Unit, onRefresh: () -> Unit) {
+private fun CollectionList(
+    state: UiState,
+    list: List<Collection>,
+    emptyText: String,
+    onRefresh: () -> Unit,
+    onSignIn: () -> Unit,
+    onOpen: (Collection) -> Unit,
+) {
+    if (!state.signedIn) {
+        SgEmpty("sign in to suno to see these", "Sign in", onSignIn)
+        return
+    }
     if (list.isEmpty()) {
-        EmptyHint("Nothing here yet.", onRefresh)
+        SgEmpty(emptyText, "Retry", onRefresh)
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
         items(list, key = { it.id }) { c ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onPlay(c, false) }.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Cover(c.coverUrl, 56)
-                Text(c.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                IconButton(onClick = { onPlay(c, true) }) { Icon(Icons.Default.Shuffle, "Shuffle") }
-                IconButton(onClick = { onPlay(c, false) }) { Icon(Icons.Default.PlayArrow, "Play") }
-            }
+            SgRow(title = c.name, leading = { SgCover(c.coverUrl, 48.dp) }, onClick = { onOpen(c) })
         }
     }
 }
 
 @Composable
-private fun NowPlayingBar(state: UiState, vm: MainViewModel) {
+private fun NowPlayingPanel(state: UiState, vm: MainViewModel) {
     val np = state.nowPlaying ?: return
-    var volume by remember(np.volume) { mutableFloatStateOf((np.volume ?: 20).toFloat()) }
-    Surface(tonalElevation = 3.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Cover(np.artUrl, 44)
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(np.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Medium)
-                    np.artist?.let {
-                        Text(it, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                IconButton(onClick = vm::previous) { Icon(Icons.Default.SkipPrevious, "Previous") }
-                IconButton(onClick = vm::togglePlay) {
-                    Icon(if (np.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause")
-                }
-                IconButton(onClick = vm::next) { Icon(Icons.Default.SkipNext, "Next") }
+    val c = Sg.colors
+    var volume by remember(np.volume) { mutableIntStateOf(np.volume ?: 20) }
+    Column(Modifier.fillMaxWidth().background(c.surface)) {
+        Hairline()
+        Row(
+            Modifier.fillMaxWidth().padding(start = Sg.space.space4, end = Sg.space.space4, top = Sg.space.space3),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SgCover(np.artUrl, 44.dp)
+            Column(Modifier.weight(1f).padding(horizontal = Sg.space.space3)) {
+                SgText(np.title ?: "nothing playing", color = c.fgStrong, maxLines = 2)
+                np.artist?.let { SgText(it, style = Sg.small, color = c.fgMuted, maxLines = 1) }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(18.dp))
-                Slider(
-                    value = volume, onValueChange = { volume = it },
-                    onValueChangeFinished = { vm.setVolume(volume.toInt()) },
-                    valueRange = 0f..100f, modifier = Modifier.padding(start = 8.dp),
-                )
-            }
+            if (np.playing) SgBadge("▸ playing", SgTone.Claude) else SgBadge("paused")
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Sg.space.space2),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SgButton("‹ prev", { vm.previous() }, kind = SgButtonKind.Ghost)
+            SgButton(if (np.playing) "pause" else "play", { vm.togglePlay() })
+            SgButton("next ›", { vm.next() }, kind = SgButtonKind.Ghost)
+            Spacer(Modifier.weight(1f))
+            SgButton("−", { volume = (volume - 5).coerceAtLeast(0); vm.setVolume(volume) }, kind = SgButtonKind.Ghost)
+            val cells = ((volume + 5) / 10).coerceIn(0, 10)
+            SgText(
+                "█".repeat(cells) + "░".repeat(10 - cells),
+                style = Sg.small, color = c.fg,
+                modifier = Modifier.semantics { contentDescription = "volume $volume%" },
+            )
+            SgButton("+", { volume = (volume + 5).coerceAtMost(100); vm.setVolume(volume) }, kind = SgButtonKind.Ghost)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(settings: Settings, vm: MainViewModel, onClose: () -> Unit) {
-    var token by remember { mutableStateOf(settings.sunoToken) }
-    var apiBase by remember { mutableStateOf(settings.sunoApiBase) }
+fun SettingsScreen(settings: Settings, state: UiState, vm: MainViewModel, onClose: () -> Unit) {
+    val c = Sg.colors
     var builtIn by remember { mutableStateOf(settings.builtInRelay) }
     var external by remember { mutableStateOf(settings.externalRelayUrl) }
     var port by remember { mutableStateOf(settings.relayPort.toString()) }
-    val relayRunning by RelayService.running.collectAsStateWithLifecycle()
+    var mcpUrl by remember { mutableStateOf(settings.mcpUrl) }
+    var manualToken by remember { mutableStateOf("") }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    val portError = port.toIntOrNull()?.takeIf { it in 1024..65535 } == null
 
-    fun save() {
-        settings.sunoToken = token
-        settings.sunoApiBase = apiBase
+    val saveAndClose: () -> Unit = {
         settings.builtInRelay = builtIn
         settings.externalRelayUrl = external
-        port.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { settings.relayPort = it }
+        if (!portError) settings.relayPort = port.toInt()
+        settings.mcpUrl = mcpUrl
         onClose()
     }
+    BackHandler(onBack = saveAndClose)
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("Settings") },
-            navigationIcon = {
-                IconButton(onClick = ::save) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Save and close") }
-            },
-        )
-    }) { pad ->
-        Column(
-            Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Suno", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Suno token (library:read)") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation())
-            OutlinedTextField(apiBase, { apiBase = it }, Modifier.fillMaxWidth(), label = { Text("Suno API base URL") },
-                singleLine = true)
+    SgPage {
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(end = Sg.space.space4), verticalAlignment = Alignment.CenterVertically) {
+                SgButton("‹ back", saveAndClose, kind = SgButtonKind.Ghost)
+                SgText("settings", style = Sg.title, color = c.fgStrong)
+            }
+            Hairline()
+            state.notice?.let { NoticeBar(it, vm::dismissNotice) }
 
-            HorizontalDivider()
-            Text("Relay", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Built-in relay")
-                    Text(
-                        if (builtIn) "This phone streams to the Arc. Keep it on the same Wi-Fi while playing."
-                        else "Use an always-on relay (e.g. the suno-sonos Docker container).",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Section("suno")
+                if (state.signedIn) {
+                    SgRow("Signed in to Suno", glyph = "✓", glyphColor = c.ok,
+                        meta = "library browsing on", state = "signed in", onClick = {})
+                    Row(Modifier.padding(Sg.space.space4)) {
+                        SgButton("Sign out", { vm.signOut() }, kind = SgButtonKind.Danger)
+                    }
+                } else {
+                    Paragraph("Sign in with your Suno account to browse your songs, albums and playlists. " +
+                        "Sharing a song from the Suno app works without signing in.")
+                    if (state.signingIn) SgSpinner("Waiting for Suno sign-in…", meta = "finish it in the browser")
+                    else Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2)) {
+                        SgButton("Sign in with Suno", { vm.signIn() }, kind = SgButtonKind.Primary)
+                    }
                 }
-                Switch(builtIn, { builtIn = it })
+                SgToggle("Show advanced Suno settings", advanced, { advanced = it })
+                if (advanced) {
+                    Column(Modifier.padding(Sg.space.space4), verticalArrangement = Arrangement.spacedBy(Sg.space.space4)) {
+                        SgField("Suno MCP server", mcpUrl, { mcpUrl = it }, hint = "sign-in is discovered from this address")
+                        SgField("Access token", manualToken, { manualToken = it }, password = true,
+                            hint = "only if you have a token from elsewhere; it can't be refreshed")
+                        SgButton("Use this token", { vm.useManualToken(manualToken); manualToken = "" },
+                            enabled = manualToken.isNotBlank())
+                    }
+                }
+
+                Section("relay")
+                SgToggle(
+                    "Built-in relay", builtIn, { builtIn = it },
+                    meta = if (builtIn) "this phone streams to the speaker; keep it on the same wi-fi while playing"
+                    else "use an always-on relay, such as the suno-sonos docker container",
+                )
+                Column(Modifier.padding(Sg.space.space4), verticalArrangement = Arrangement.spacedBy(Sg.space.space4)) {
+                    if (builtIn) {
+                        SgField("Port", port, { port = it }, number = true,
+                            error = if (portError) "Use a number from 1024 to 65535." else null)
+                        if (state.relayRunning) SgButton("Stop relay", { vm.stopRelay() }, kind = SgButtonKind.Danger)
+                    } else {
+                        SgField("Relay address", external, { external = it }, hint = "for example http://192.168.1.20:8787")
+                    }
+                }
+
+                Section("theme")
+                listOf("system" to "follows the phone", "phosphor" to "green on black", "daylight" to "light")
+                    .forEachIndexed { i, (id, meta) ->
+                        SgOption(i + 1, id, selected = state.theme == id, meta = meta) { vm.setTheme(id) }
+                    }
+                Spacer(Modifier.height(Sg.space.space8))
             }
-            if (builtIn) {
-                OutlinedTextField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text("Port") },
-                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                if (relayRunning) OutlinedButton(onClick = vm::stopRelay) { Text("Stop relay now") }
-            } else {
-                OutlinedTextField(external, { external = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Relay URL, e.g. http://192.168.1.20:8787") }, singleLine = true)
-            }
-            Spacer(Modifier.size(8.dp))
-            Button(onClick = ::save, Modifier.fillMaxWidth()) { Text("Save") }
         }
     }
 }
 
 @Composable
-private fun Cover(url: String?, sizeDp: Int) {
-    val mod = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(6.dp))
-        .background(MaterialTheme.colorScheme.surfaceVariant)
-    if (url != null) AsyncImage(model = url, contentDescription = null, modifier = mod, contentScale = ContentScale.Crop)
-    else Box(mod)
+private fun Section(name: String) {
+    Spacer(Modifier.height(Sg.space.space6))
+    SgLabel(name, Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2))
+    Hairline()
 }
 
 @Composable
-private fun EmptyHint(text: String, onRetry: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
-        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.size(12.dp))
-        OutlinedButton(onClick = onRetry) { Text("Retry") }
+private fun Paragraph(text: String) {
+    Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space3)) {
+        Spacer(Modifier.width(22.dp))
+        SgText(text, color = Sg.colors.fg)
     }
 }
 
