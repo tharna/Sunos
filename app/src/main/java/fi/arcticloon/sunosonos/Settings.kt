@@ -117,6 +117,15 @@ class Settings(context: Context) {
         get() = str("playback_mode", "capture")
         set(v) = put("playback_mode", v)
 
+    /**
+     * Where capture mode gets its sound: "app" = whatever the Suno app (or another app that
+     * allows recording) plays; "sunos" = Suno's web player inside this app (needs a suno.com
+     * sign-in in the embedded browser, where Google sign-in doesn't work).
+     */
+    var captureSource: String
+        get() = str("capture_source", "app")
+        set(v) = put("capture_source", v)
+
     /** How the live stream URI is given to Sonos: "mp3radio" (x-rincon-mp3radio://), "aac" (aac://), "http". */
     var liveUriStyle: String
         get() = str("live_uri_style", "mp3radio")

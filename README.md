@@ -18,7 +18,12 @@ The app follows the [Segoy design system](https://github.com/tharna/segoy/tree/m
 
 ## Capture mode (default)
 
-Suno doesn't let other apps stream suno.com songs (its API answers *"This app can't stream suno.com songs. Play the song at its song_url."*), so by default Sunos plays songs **in Suno's own web player** inside the app and sends the sound to the speaker:
+Suno doesn't let other apps stream suno.com songs (its API answers *"This app can't stream suno.com songs. Play the song at its song_url."*), so Sunos sends the sound of Suno's own players to the speaker instead. The sound can come from:
+
+* **The Suno app** (default): tapping a song in Sunos opens it in the Suno app, where you're already signed in, and Sunos sends what the Suno app plays. You can also play anything in the Suno app and tap *Cast*. This only works if the Suno app allows other apps to record its sound; the capture meter shows whether it does.
+* **The built-in player**, described below. It needs a suno.com sign-in inside Sunos, and Google sign-in doesn't work in embedded browsers.
+
+The built-in player works like this:
 
 1. Suno's player plays the song page (`suno.com/song/<id>`) in a hidden WebView. Sunos only presses play/pause and moves to the next song when one ends; it never reads or downloads the audio file.
 2. Android's playback capture records **only this app's** sound. You approve it once with the record-audio permission and Android's "start recording or casting" prompt.

@@ -48,6 +48,7 @@ class CaptureService : Service() {
     )
 
     private var projection: MediaProjection? = null
+    @Volatile private var anyApp = false
     private var worker: Thread? = null
     @Volatile private var stopping = false
 
@@ -59,6 +60,7 @@ class CaptureService : Service() {
             return START_NOT_STICKY
         }
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        anyApp = intent?.getBooleanExtra(EXTRA_ANY_APP, false) ?: false
         @Suppress("DEPRECATION")
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
         else intent?.getParcelableExtra(EXTRA_DATA)
@@ -93,9 +95,16 @@ class CaptureService : Service() {
         var record: AudioRecord? = null
         var codec: MediaCodec? = null
         try {
-            val config = AudioPlaybackCaptureConfiguration.Builder(mp)
-                .addMatchingUid(Process.myUid())               // only this app: Suno's player in our WebView
-                .build()
+            val config = AudioPlaybackCaptureConfiguration.Builder(mp).apply {
+                if (anyApp) {
+                    // Music from other apps (the Suno app) that allow recording.
+                    addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                } else {
+                    addMatchingUid(Process.myUid())            // only this app: Suno's player in our WebView
+                }
+            }.build()
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(Adts.SAMPLE_RATE)
@@ -202,7 +211,7 @@ class CaptureService : Service() {
         return NotificationCompat.Builder(this, App.RELAY_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Sending Suno's player to your speaker")
+            .setContentText(if (anyApp) "Sending your phone's music to the speaker" else "Sending Suno's player to your speaker")
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop)
             .setOngoing(true)
@@ -214,14 +223,15 @@ class CaptureService : Service() {
         private const val ACTION_STOP = "stop"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_DATA = "data"
+        private const val EXTRA_ANY_APP = "any_app"
 
         private val _state = MutableStateFlow(State())
         val state: StateFlow<State> = _state
 
-        fun start(context: Context, resultCode: Int, data: Intent) {
+        fun start(context: Context, resultCode: Int, data: Intent, anyApp: Boolean) {
             _state.value = State(running = false)
             ContextCompat.startForegroundService(context, Intent(context, CaptureService::class.java)
-                .putExtra(EXTRA_RESULT_CODE, resultCode).putExtra(EXTRA_DATA, data))
+                .putExtra(EXTRA_RESULT_CODE, resultCode).putExtra(EXTRA_DATA, data).putExtra(EXTRA_ANY_APP, anyApp))
         }
 
         fun stop(context: Context) {

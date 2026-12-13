@@ -222,6 +222,9 @@ private fun SongList(state: UiState, vm: MainViewModel, onActions: (List<Song>, 
             ) {
                 SgButton("Play all", { vm.playList(state.songs) }, kind = SgButtonKind.Primary)
                 SgButton("Shuffle", { vm.playList(state.songs, shuffle = true) })
+                if (state.playbackMode == "capture" && state.captureSource == "app" && !state.captureRunning) {
+                    SgButton("Cast", { vm.startCasting() }, kind = SgButtonKind.Ghost)
+                }
             }
             Hairline()
         }
@@ -419,11 +422,26 @@ fun SettingsScreen(settings: Settings, state: UiState, vm: MainViewModel, onClos
                     SgOption(i + 1, id, selected = state.playbackMode == id, meta = meta) { vm.setPlaybackMode(id) }
                 }
                 if (state.playbackMode == "capture") {
-                    Paragraph("Private songs play only when this app is signed in to suno.com too " +
-                        "(separate from Sign in with Suno above). Public songs play without it. " +
-                        "Keep Sunos open while playing; the screen can turn off.")
-                    Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2)) {
-                        SgButton("Sign in to suno.com", { vm.openSunoWeb() })
+                    SgLabel("sound comes from", Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2))
+                    listOf(
+                        "app" to "the suno app: songs open there, sunos sends their sound to the speaker",
+                        "sunos" to "built-in player: needs a suno.com sign-in inside sunos (google sign-in won't work there)",
+                    ).forEachIndexed { i, (id, meta) ->
+                        SgOption(i + 1, id, selected = state.captureSource == id, meta = meta) { vm.setCaptureSource(id) }
+                    }
+                    if (state.captureSource == "app") {
+                        Paragraph("Tap a song in Sunos and it opens in the Suno app; or just play anything in the " +
+                            "Suno app and tap Start casting. If the capture meter stays empty, the Suno app doesn't " +
+                            "allow recording; then try the built-in player.")
+                        Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2)) {
+                            SgButton("Start casting", { vm.startCasting() })
+                        }
+                    } else {
+                        Paragraph("Private songs play only when this player is signed in to suno.com " +
+                            "(separate from Sign in with Suno above). Keep Sunos open while playing; the screen can turn off.")
+                        Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2)) {
+                            SgButton("Sign in to suno.com", { vm.openSunoWeb() })
+                        }
                     }
                     SgLabel("stream address style", Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2))
                     listOf(

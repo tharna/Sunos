@@ -81,7 +81,12 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                vm.events.collect { e -> when (e) { UiEvent.RequestCapture -> requestCapture() } }
+                vm.events.collect { e ->
+                    when (e) {
+                        UiEvent.RequestCapture -> requestCapture()
+                        is UiEvent.OpenInSunoApp -> openInSunoApp(e.url)
+                    }
+                }
             }
         }
 
@@ -123,6 +128,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Hand a suno.com link to the Suno app (or a browser), never back to Sunos. */
+    private fun openInSunoApp(url: String) {
+        val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+        val chooser = Intent.createChooser(view, "Open in Suno").apply {
+            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(this@MainActivity, MainActivity::class.java)))
+        }
+        // Prefer the Suno app directly when it's installed and handles the link.
+        val handlers = packageManager.queryIntentActivities(view, 0).filter { it.activityInfo.packageName != packageName }
+        val suno = handlers.firstOrNull { it.activityInfo.packageName.contains("suno", ignoreCase = true) }
+        runCatching {
+            if (suno != null) startActivity(view.setPackage(suno.activityInfo.packageName)) else startActivity(chooser)
+        }.onFailure { startActivity(chooser) }
     }
 
     override fun onNewIntent(intent: Intent) {
