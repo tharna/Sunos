@@ -63,6 +63,26 @@ class Relay(
     }
 
     override fun serve(session: IHTTPSession): Response {
+        val who = session.remoteIpAddress ?: "?"
+        val range = session.headers["range"] ?: "-"
+        val method = session.method?.name ?: "?"
+        return try {
+            serveInner(session).also { r ->
+                if (session.uri != "/health") {
+                    RelayLog.add("$who $method ${session.uri.take(24)}… range=$range → ${r.status.requestStatus}" +
+                        (lastUpstream?.let { " (suno: $it)" } ?: ""))
+                }
+            }
+        } catch (e: Throwable) {
+            RelayLog.add("$who $method ${session.uri.take(24)}… ✗ ${e.javaClass.simpleName}: ${e.message}")
+            NanoHTTPD.newFixedLengthResponse(Status.INTERNAL_ERROR, "text/plain", "relay error: ${e.message}")
+        }
+    }
+
+    /** What the last upstream attempt(s) returned, e.g. "api 200" or "api 401, cdn 403". */
+    @Volatile private var lastUpstream: String? = null
+
+    private fun serveInner(session: IHTTPSession): Response {
         val path = session.uri
         if (path == "/health") {
             return NanoHTTPD.newFixedLengthResponse(Status.OK, "application/json", "{\"ok\":true}")
@@ -82,7 +102,10 @@ class Relay(
         }
 
         if (settings.accessToken.isNotBlank()) runCatching(beforeApi)
+        val tried = mutableListOf<String>()
+        lastUpstream = null
         for ((url, auth) in upstreams(id)) {
+            val which = if (auth != null) "api" else "cdn"
             val req = Request.Builder().url(url).apply {
                 upRange?.let { header("Range", it) }
                 auth?.let { header("Authorization", it) }
@@ -90,10 +113,17 @@ class Relay(
             val resp = try {
                 App.http.newCall(req).execute()
             } catch (e: IOException) {
+                tried += "$which ${e.javaClass.simpleName}"
+                lastUpstream = tried.joinToString(", ")
                 continue
             }
             val body = resp.body
-            if ((resp.code != 200 && resp.code != 206) || body == null) {
+            val type = resp.header("Content-Type").orEmpty()
+            tried += "$which ${resp.code} ${type.substringBefore(';')}".trim()
+            lastUpstream = tried.joinToString(", ")
+            // Anything that isn't audio (e.g. a JSON error with status 200) counts as a failure.
+            if ((resp.code != 200 && resp.code != 206) || body == null ||
+                (type.isNotBlank() && !type.startsWith("audio") && !type.startsWith("application/octet-stream"))) {
                 resp.close()
                 continue
             }
@@ -176,9 +206,25 @@ class Relay(
         /** This phone's IPv4 address on the current (Wi-Fi) network: what the Arc must reach. */
         fun lanIp(context: Context): String? {
             val cm = context.getSystemService(ConnectivityManager::class.java)
-            val props = cm.getLinkProperties(cm.activeNetwork) ?: return null
-            return props.linkAddresses.map { it.address }
-                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+            // Prefer the Wi-Fi (or Ethernet) network: with a VPN or mobile data the "active"
+            // network can be one the speaker can't reach.
+            @Suppress("DEPRECATION")
+            val networks = cm.allNetworks.sortedByDescending { n ->
+                val caps = cm.getNetworkCapabilities(n)
+                when {
+                    caps == null -> 0
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> 3
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> 2
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> 0
+                    else -> 1
+                }
+            }
+            for (n in networks) {
+                val ip = cm.getLinkProperties(n)?.linkAddresses?.map { it.address }
+                    ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress && it.isSiteLocalAddress }?.hostAddress
+                if (ip != null) return ip
+            }
+            return null
         }
 
         fun baseUrl(context: Context, settings: Settings): String? =

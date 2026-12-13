@@ -410,6 +410,16 @@ fun SettingsScreen(settings: Settings, state: UiState, vm: MainViewModel, onClos
                     } else {
                         SgField("Relay address", external, { external = it }, hint = "for example http://192.168.1.20:8787")
                     }
+                    SgButton("Test relay", { vm.testRelay() })
+                    SgLabel("recent requests")
+                    val log by fi.arcticloon.sunosonos.relay.RelayLog.lines.collectAsStateWithLifecycle()
+                    SgText(
+                        log.joinToString("\n").ifBlank { "none yet — play a song, then come back here" },
+                        style = Sg.small, color = c.fg,
+                        modifier = Modifier.fillMaxWidth().background(c.surface).padding(Sg.space.space3),
+                    )
+                    SgText("lines from the speaker's address are the Arc fetching songs; none means it can't reach this phone",
+                        style = Sg.small, color = c.fgMuted)
                 }
 
                 Section("theme")

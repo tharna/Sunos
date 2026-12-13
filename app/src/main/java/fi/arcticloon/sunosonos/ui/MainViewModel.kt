@@ -268,6 +268,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopRelay() = RelayService.stop(getApplication())
 
+    /**
+     * Fetch the first KB of a song through the relay, the way the speaker would, and report
+     * what came back: proves the relay is reachable on the Wi-Fi address and Suno serves audio.
+     */
+    fun testRelay() = launchSafe {
+        val song = _state.value.songs.firstOrNull() ?: known.values.firstOrNull()
+            ?: return@launchSafe notify("Load your songs first, then test", NoticeKind.Err)
+        val room = _state.value.room
+        val ctx = getApplication<App>()
+        val base = Relay.baseUrl(ctx, settings) ?: return@launchSafe notify("No Wi-Fi address for the relay", NoticeKind.Err)
+        if (settings.builtInRelay) RelayService.start(ctx, room?.name ?: "Sonos")
+        waitForRelay(base)
+        val url = fi.arcticloon.sunosonos.relay.StreamUrl.of(base, song)
+        val result = withContext(Dispatchers.IO) {
+            App.http.newCall(Request.Builder().url(url).header("Range", "bytes=0-1023").build()).execute().use { r ->
+                val bytes = r.body?.bytes() ?: ByteArray(0)
+                val head = String(bytes.take(3).toByteArray(), Charsets.ISO_8859_1)
+                Triple(r.code, r.header("Content-Type"), if (head == "ID3") "ID3 tag ok" else "starts '${head.filter { it.isLetterOrDigit() }}'")
+            }
+        }
+        val (code, type, head) = result
+        val ok = code == 206 || code == 200
+        notify("Relay test via $base: HTTP $code, ${type ?: "no type"}, $head", if (ok) NoticeKind.Ok else NoticeKind.Err)
+    }
+
     private fun pollNowPlaying() = viewModelScope.launch {
         while (isActive) {
             runCatching { refreshNowPlaying() }
