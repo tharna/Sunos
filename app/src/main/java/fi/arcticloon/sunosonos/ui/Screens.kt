@@ -92,7 +92,9 @@ fun MainScreen(vm: MainViewModel, settings: Settings) {
                     1 -> CollectionList(state, state.albums, "no albums yet", vm::loadAlbums, vm::signIn) {
                         sheet = SheetState.CollectionActions(it, isAlbum = true)
                     }
-                    else -> CollectionList(state, state.playlists, "no playlists yet", vm::loadPlaylists, vm::signIn) {
+                    else -> if (state.signedIn && state.playlistsNeedScope != null) {
+                        PlaylistsPermission(state, vm)
+                    } else CollectionList(state, state.playlists, "no playlists yet", vm::loadPlaylists, vm::signIn) {
                         sheet = SheetState.CollectionActions(it, isAlbum = false)
                     }
                 }
@@ -158,9 +160,32 @@ private fun Header(state: UiState, onSpeakers: () -> Unit, onSettings: () -> Uni
         StatusItem("on", state.room?.name ?: if (state.discovering) "searching…" else "! no speaker",
             if (state.room == null && !state.discovering) c.warn else c.prompt),
         StatusItem("relay", if (state.relayRunning) "on" else "off", if (state.relayRunning) c.ok else null),
-        StatusItem("suno", if (state.signedIn) "signed in" else "! signed out", if (state.signedIn) null else c.warn),
+        StatusItem("suno", if (state.signedIn) "✓" else "! out", if (state.signedIn) c.ok else c.warn),
     ))
     Hairline()
+}
+
+@Composable
+private fun PlaylistsPermission(state: UiState, vm: MainViewModel) {
+    val c = Sg.colors
+    Column(Modifier.fillMaxWidth().padding(vertical = Sg.space.space3)) {
+        Row(Modifier.padding(horizontal = Sg.space.space4)) {
+            fi.arcticloon.sunosonos.ui.segoy.Glyph("!", c.warn)
+            Column {
+                SgText("Suno only lists playlists for apps that may also change your library " +
+                    "(${state.playlistsNeedScope}).", color = c.fgStrong)
+                Spacer(Modifier.height(Sg.space.space2))
+                SgText("Sunos only reads: it never creates, edits or deletes anything. " +
+                    "Allowing it means signing in again and approving one more permission.",
+                    style = Sg.small, color = c.fgMuted)
+            }
+        }
+        Spacer(Modifier.height(Sg.space.space3))
+        if (state.signingIn) SgSpinner("Waiting for Suno sign-in…", meta = "finish it in the browser")
+        else Row(Modifier.padding(start = Sg.space.space4 + 22.dp)) {
+            SgButton("Allow playlists", { vm.allowPlaylists() })
+        }
+    }
 }
 
 @Composable
@@ -269,15 +294,21 @@ private fun NowPlayingPanel(state: UiState, vm: MainViewModel) {
             SgButton("‹ prev", { vm.previous() }, kind = SgButtonKind.Ghost)
             SgButton(if (np.playing) "pause" else "play", { vm.togglePlay() })
             SgButton("next ›", { vm.next() }, kind = SgButtonKind.Ghost)
-            Spacer(Modifier.weight(1f))
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Sg.space.space2),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SgText("vol", style = Sg.small, color = c.fgMuted, modifier = Modifier.padding(start = Sg.space.space2))
             SgButton("−", { volume = (volume - 5).coerceAtLeast(0); vm.setVolume(volume) }, kind = SgButtonKind.Ghost)
             val cells = ((volume + 5) / 10).coerceIn(0, 10)
             SgText(
                 "█".repeat(cells) + "░".repeat(10 - cells),
-                style = Sg.small, color = c.fg,
+                style = Sg.small, color = c.fg, maxLines = 1,
                 modifier = Modifier.semantics { contentDescription = "volume $volume%" },
             )
             SgButton("+", { volume = (volume + 5).coerceAtMost(100); vm.setVolume(volume) }, kind = SgButtonKind.Ghost)
+            SgText("$volume%", style = Sg.small, color = c.fgMuted, maxLines = 1)
         }
     }
 }

@@ -13,6 +13,7 @@ import fi.arcticloon.sunosonos.suno.Collection
 import fi.arcticloon.sunosonos.suno.Song
 import fi.arcticloon.sunosonos.suno.SunoClient
 import fi.arcticloon.sunosonos.suno.resolveSongId
+import fi.arcticloon.sunosonos.suno.parseSongId as parseSongIdOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -40,6 +41,8 @@ data class UiState(
     val signingIn: Boolean = false,
     val theme: String = "system",
     val relayRunning: Boolean = false,
+    /** Scopes the user can grant to unlock a tab, e.g. "library:write" for playlists. */
+    val playlistsNeedScope: String? = null,
 )
 
 enum class NoticeKind { Ok, Err, Info }
@@ -50,6 +53,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val auth = (app as App).auth
     private val suno = SunoClient(settings, auth)
     private val sonos = Sonos(app)
+
+    /** Songs this app has queued, so now-playing can show their real title and cover. */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Song>()
 
     private val _state = MutableStateFlow(UiState(signedIn = settings.signedIn, theme = settings.theme))
     val state: StateFlow<UiState> = _state
@@ -129,7 +135,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadAlbums() = launchSafe { _state.update { it.copy(albums = suno.albums()) } }
-    fun loadPlaylists() = launchSafe { _state.update { it.copy(playlists = suno.playlists()) } }
+    fun loadPlaylists() = launchSafe {
+        try {
+            _state.update { it.copy(playlists = suno.playlists(), playlistsNeedScope = null) }
+        } catch (e: fi.arcticloon.sunosonos.suno.MissingScopeException) {
+            _state.update { it.copy(playlistsNeedScope = e.scope) }
+        }
+    }
+
+    /** Sign in again, also granting the scope the playlists tab needs. */
+    fun allowPlaylists() = launchSafe {
+        val scope = _state.value.playlistsNeedScope ?: "library:write"
+        _state.update { it.copy(signingIn = true) }
+        try {
+            auth.signIn(extraScope = scope)
+            notify("Playlists allowed", NoticeKind.Ok)
+            loadPlaylists()
+        } finally {
+            _state.update { it.copy(signingIn = false) }
+        }
+    }
 
     // --- playback ----------------------------------------------------------
     /** Play [songs] starting at [start]; the rest of the list follows in the queue. */
@@ -148,6 +173,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addToQueue(song: Song) = launchSafe {
         val (room, base) = prepare()
+        known[song.id] = song
         sonos.playSongs(room, listOf(song), { "$base/stream/${it.id}.mp3" }, append = true)
         notify("Added “${song.title}” to the queue", NoticeKind.Ok)
     }
@@ -164,6 +190,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun playNow(songs: List<Song>) {
+        songs.forEach { known[it.id] = it }
         if (songs.isEmpty()) return notify("Nothing to play", NoticeKind.Err)
         _state.update { it.copy(busy = true) }
         try {
@@ -219,7 +246,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refreshNowPlaying() {
         val room = _state.value.room ?: return
-        val np = sonos.nowPlaying(room)
+        val raw = sonos.nowPlaying(room)
+        val id = raw.trackUri?.let(::parseSongIdOrNull)
+        val song = id?.let { known[it] ?: _state.value.songs.firstOrNull { s -> s.id == it } }
+        val np = if (song != null) raw.copy(title = song.title, artist = song.artist, artUrl = song.coverUrl ?: raw.artUrl)
+        else raw
         _state.update { it.copy(nowPlaying = np) }
     }
 

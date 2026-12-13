@@ -114,6 +114,15 @@ class SignInTest {
         assertEquals("403 forbidden", err?.message)
     }
 
+    @Test fun missingScopeFromSunoToolError() {
+        // The exact error Suno returned for playlists-list (2026-12-13)
+        val text = """{"error":"this access token lacks the library:write scope; sign in with Suno again to grant it","code":"insufficient_scope"}"""
+        val e = McpLogic.toolError(text)
+        assertTrue(e is fi.arcticloon.sunosonos.suno.MissingScopeException)
+        assertEquals("library:write", (e as fi.arcticloon.sunosonos.suno.MissingScopeException).scope)
+        assertEquals("plain failure", McpLogic.toolError("""{"error":"plain failure","code":"x"}""").message)
+    }
+
     @Test fun mcpToolCallArgsDropNulls() {
         val p = McpLogic.toolCallParams("library-list", mapOf("limit" to 50, "cursor" to null))
         val args = p.getJSONObject("arguments")

@@ -115,6 +115,7 @@ class Sonos(private val context: Context) {
             if (it.startsWith("/")) "http://$ip:1400$it" else it
         }
         NowPlaying(
+            trackUri = pos["TrackURI"],
             title = meta?.let { SonosXml.text(it, "dc:title") },
             artist = meta?.let { SonosXml.text(it, "dc:creator") },
             artUrl = art,

@@ -76,7 +76,12 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
                 code !in 200..299 -> error("Suno $name failed (HTTP $code)")
             }
             val msg = McpLogic.findResponse(body, contentType, id) ?: error("No reply from Suno for $name")
-            return McpLogic.toolPayload(msg)
+            return try {
+                McpLogic.toolPayload(msg)
+            } catch (e: MissingScopeException) {
+                neededScope = e.scope
+                throw e
+            }
         } catch (e: Unauthorized) {
             sessionId = null
             if (e.scope != null) {

@@ -113,6 +113,8 @@ data class Room(
 )
 
 data class NowPlaying(
+    /** Lets the app show its own title/cover: Sonos reads plain http tracks' tags, not our metadata. */
+    val trackUri: String? = null,
     val title: String?,
     val artist: String?,
     val artUrl: String?,
