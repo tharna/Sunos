@@ -41,6 +41,13 @@ class SignInTest {
         assertNull(OAuthLogic.resourceMetadataFrom("Bearer realm=\"x\""))
     }
 
+    @Test fun sunoRealScopes() {
+        // scopes_supported as Suno actually publishes it (from the app's diagnostics, 2026-12-13)
+        val suno = listOf("api:v0", "credits:spend", "download", "library:read", "library:search",
+            "library:write", "offline_access", "profile:read")
+        assertEquals("api:v0 library:read library:search offline_access profile:read", OAuthLogic.chooseScopes(suno))
+    }
+
     @Test fun challengeDetails() {
         val h = "Bearer error=\"insufficient_scope\", error_description=\"needs mcp\", scope=\"mcp library:read\", " +
             "resource_metadata=\"https://api.suno.com/.well-known/oauth-protected-resource/mcp\""

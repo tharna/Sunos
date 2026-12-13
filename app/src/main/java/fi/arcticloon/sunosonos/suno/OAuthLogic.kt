@@ -66,8 +66,8 @@ object OAuthLogic {
      */
     fun chooseScopes(supported: List<String>?): String? {
         if (supported.isNullOrEmpty()) return null
-        val wanted = setOf("library:read", "library:search", "offline_access", "openid", "profile", "mcp", "mcp:access", "account:read")
-        val writeWords = listOf("create", "write", "edit", "delete", "generate", "upload", "download", "upgrade", "like")
+        val wanted = setOf("api:v0", "library:read", "library:search", "offline_access", "openid", "profile", "mcp", "mcp:access", "account:read")
+        val writeWords = listOf("create", "write", "edit", "delete", "generate", "upload", "download", "upgrade", "like", "spend")
         return supported.filter { s ->
             s in wanted || (s.endsWith(":read") && writeWords.none { it in s })
         }.ifEmpty { null }?.joinToString(" ")
