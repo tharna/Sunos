@@ -12,7 +12,7 @@ import fi.arcticloon.sunosonos.sonos.Sonos
 import fi.arcticloon.sunosonos.suno.Collection
 import fi.arcticloon.sunosonos.suno.Song
 import fi.arcticloon.sunosonos.suno.SunoClient
-import fi.arcticloon.sunosonos.suno.parseSongId
+import fi.arcticloon.sunosonos.suno.resolveSongId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -113,7 +113,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Text shared from the Suno app / a suno.com link. */
     fun playShared(text: String) = launchSafe {
-        val id = parseSongId(text) ?: return@launchSafe toast("That doesn't look like a Suno song link")
+        val id = resolveSongId(text) ?: return@launchSafe toast("Couldn't find a Suno song in: ${text.take(80)}")
         val song = if (suno.hasToken) runCatching { suno.song(id) }.getOrElse { Song.bare(id) } else Song.bare(id)
         if (_state.value.room == null) {
             // Discovery may still be running right after launch.

@@ -2,6 +2,7 @@ package fi.arcticloon.sunosonos
 
 import fi.arcticloon.sunosonos.sonos.SonosXml
 import fi.arcticloon.sunosonos.suno.Song
+import fi.arcticloon.sunosonos.suno.findShortLink
 import fi.arcticloon.sunosonos.suno.parseSongId
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -17,6 +18,13 @@ class CoreTest {
         assertEquals(id, parseSongId("Check this out https://suno.com/song/$id?sh=xyz"))
         assertEquals(id, parseSongId("/stream/$id.mp3"))
         assertNull(parseSongId("https://suno.com/@arcticloon"))
+    }
+
+    @Test fun shortShareLinks() {
+        assertEquals("https://suno.com/s/Ab3dEf9_xY", findShortLink("Listen to my song! https://suno.com/s/Ab3dEf9_xY"))
+        assertEquals("https://suno.com/s/q1W2e3", findShortLink("https://suno.com/s/q1W2e3?ref=share"))
+        assertNull(findShortLink("https://suno.com/@arcticloon"))
+        assertNull(parseSongId("https://suno.com/s/Ab3dEf9_xY"))
     }
 
     @Test fun songFromApiJson() {

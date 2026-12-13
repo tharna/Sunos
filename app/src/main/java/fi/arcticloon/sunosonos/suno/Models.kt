@@ -40,3 +40,9 @@ private val UUID_RE =
 
 /** Accept a bare id or any text containing a suno.com song URL; return the clip id. */
 fun parseSongId(text: String): String? = UUID_RE.find(text)?.value?.lowercase()
+
+private val SHORT_LINK_RE =
+    Regex("""https?://(?:www\.|app\.)?suno\.(?:com|ai)/s/[A-Za-z0-9_-]+""", RegexOption.IGNORE_CASE)
+
+/** The short share link (suno.com/s/AbC123) the Suno app shares, if the text has one. */
+fun findShortLink(text: String): String? = SHORT_LINK_RE.find(text)?.value
