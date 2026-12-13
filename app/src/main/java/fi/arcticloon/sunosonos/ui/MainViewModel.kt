@@ -205,7 +205,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun addToQueue(song: Song) = launchSafe {
         val (room, base) = prepare()
         known[song.id] = song
-        sonos.playSongs(room, listOf(song), { "$base/stream/${it.id}.mp3" }, append = true)
+        sonos.playSongs(room, listOf(song), { fi.arcticloon.sunosonos.relay.StreamUrl.of(base, it) }, append = true)
         notify("Added “${song.title}” to the queue", NoticeKind.Ok)
     }
 
@@ -226,7 +226,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(busy = true) }
         try {
             val (room, base) = prepare()
-            sonos.playSongs(room, songs, { "$base/stream/${it.id}.mp3" })
+            sonos.playSongs(room, songs, { fi.arcticloon.sunosonos.relay.StreamUrl.of(base, it) })
             notify("Playing ${songs.size} song${if (songs.size == 1) "" else "s"} on ${room.name}", NoticeKind.Ok)
             refreshNowPlaying()
         } finally {

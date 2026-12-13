@@ -271,7 +271,8 @@ private fun CollectionList(
     }
     LazyColumn(Modifier.fillMaxSize()) {
         items(list, key = { it.id }) { c ->
-            SgRow(title = c.name, leading = { SgCover(c.coverUrl, 48.dp) }, onClick = { onOpen(c) })
+            SgRow(title = c.name, meta = c.count?.let { "$it song${if (it == 1) "" else "s"}" },
+                leading = { SgCover(c.coverUrl, 48.dp) }, onClick = { onOpen(c) })
         }
     }
 }

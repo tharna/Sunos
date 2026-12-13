@@ -19,6 +19,10 @@ import java.net.Inet4Address
  * Authorization header, so they fetch http://<phone>:8787/stream/<id>.mp3 from here.
  * The relay adds the Suno token, passes Range through (so seeking works), and streams
  * the audio without storing it. If the API refuses a song, it falls back to the public CDN.
+ *
+ * When the URL carries ?t=&a=&al=&c= (title, artist, album, cover URL), the relay puts an
+ * ID3 tag in front of the audio so the Sonos app shows the real title instead of the file
+ * name. Byte ranges are shifted by the tag's length, so seeking still works.
  */
 class Relay(
     port: Int,
@@ -36,6 +40,28 @@ class Relay(
         add("${settings.sunoCdnBase}/$id.mp3" to null)
     }
 
+    /** Recent tags by request metadata; Sonos makes several range requests per track. */
+    private val tagCache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 24
+    }
+
+    /** ID3 tag for this request's ?t=&a=&al=&c= metadata (empty if none was given). */
+    private fun tagFor(p: Map<String, String>): ByteArray {
+        val key = listOf("t", "a", "al", "c").joinToString("\u0000") { p[it].orEmpty() }
+        if (key.isBlank() || key == "\u0000\u0000\u0000") return ByteArray(0)
+        synchronized(tagCache) { tagCache[key]?.let { return it } }
+        val cover = p["c"]?.let { url ->
+            runCatching {
+                App.http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    r.body?.takeIf { r.isSuccessful && it.contentLength() in 1..2_000_000 }?.bytes()
+                }
+            }.getOrNull()
+        }
+        val tag = Id3.tag(p["t"], p["a"], p["al"], cover)
+        synchronized(tagCache) { tagCache[key] = tag }
+        return tag
+    }
+
     override fun serve(session: IHTTPSession): Response {
         val path = session.uri
         if (path == "/health") {
@@ -44,13 +70,21 @@ class Relay(
         val id = (if (path.startsWith("/stream/")) parseSongId(path) else null)
             ?: return NanoHTTPD.newFixedLengthResponse(Status.NOT_FOUND, "text/plain", "not found")
 
+        val params = session.parameters.mapValues { it.value.firstOrNull().orEmpty() }.filterValues { it.isNotBlank() }
+        val tag = tagFor(params)
+        val T = tag.size
         // NanoHTTPD lower-cases incoming header names.
-        val range = session.headers["range"]
+        val clientRange = Id3.parseRange(session.headers["range"])
+        val upRange = when {
+            T == 0 -> session.headers["range"]
+            clientRange?.end != null && clientRange.end < T -> "bytes=0-0"   // only tag bytes wanted
+            else -> Id3.upstreamRange(clientRange, T)
+        }
 
         if (settings.accessToken.isNotBlank()) runCatching(beforeApi)
         for ((url, auth) in upstreams(id)) {
             val req = Request.Builder().url(url).apply {
-                range?.let { header("Range", it) }
+                upRange?.let { header("Range", it) }
                 auth?.let { header("Authorization", it) }
             }.build()
             val resp = try {
@@ -58,31 +92,84 @@ class Relay(
             } catch (e: IOException) {
                 continue
             }
-            if (resp.code != 200 && resp.code != 206) {
-                resp.close()
-                continue
-            }
             val body = resp.body
-            if (body == null) {
+            if ((resp.code != 200 && resp.code != 206) || body == null) {
                 resp.close()
                 continue
             }
-            val status = if (resp.code == 206) Status.PARTIAL_CONTENT else Status.OK
-            val mime = resp.header("Content-Type") ?: "audio/mpeg"
-            val length = body.contentLength()
-            // Closing this stream (NanoHTTPD does when done or when Sonos hangs up) releases the upstream call.
-            val stream = body.byteStream()
-            val out = if (length >= 0) {
-                NanoHTTPD.newFixedLengthResponse(status, mime, stream, length)
-            } else {
-                NanoHTTPD.newChunkedResponse(status, mime, stream)
+            val mime = resp.header("Content-Type")?.takeIf { it.startsWith("audio") } ?: "audio/mpeg"
+            if (T == 0) return passThrough(resp, body, mime)
+
+            val audioTotal = if (resp.code == 206) Id3.totalFromContentRange(resp.header("Content-Range"))
+            else body.contentLength()
+            if (audioTotal < 0) {
+                // Unknown length: no ranges possible; send tag + whole stream.
+                val stream = java.io.SequenceInputStream(tag.inputStream(), body.byteStream())
+                return NanoHTTPD.newChunkedResponse(Status.OK, mime, stream)
             }
-            passHeaders.forEach { h -> resp.header(h)?.let { out.addHeader(h, it) } }
+            val total = audioTotal + T
+            val start = clientRange?.start ?: 0
+            if (start >= total) {
+                resp.close()
+                return NanoHTTPD.newFixedLengthResponse(Status.RANGE_NOT_SATISFIABLE, "text/plain", "")
+                    .apply { addHeader("Content-Range", "bytes */$total") }
+            }
+            val end = minOf(clientRange?.end ?: (total - 1), total - 1)
+
+            val tagPart = if (start < T) tag.copyOfRange(start.toInt(), minOf(T.toLong(), end + 1).toInt()) else ByteArray(0)
+            val audioStart = maxOf(0L, start - T)
+            val audioLen = if (end >= T) end - T - audioStart + 1 else 0L
+            val audio: java.io.InputStream = if (audioLen > 0) {
+                val raw = body.byteStream()
+                // If Suno ignored our Range (200), skip to where the client wants to be.
+                if (resp.code == 200 && audioStart > 0) raw.skipFully(audioStart)
+                LimitedInputStream(raw, audioLen)
+            } else {
+                resp.close()
+                java.io.ByteArrayInputStream(ByteArray(0))
+            }
+            val out = NanoHTTPD.newFixedLengthResponse(
+                if (clientRange != null) Status.PARTIAL_CONTENT else Status.OK, mime,
+                java.io.SequenceInputStream(tagPart.inputStream(), audio), end - start + 1,
+            )
+            out.addHeader("Accept-Ranges", "bytes")
+            if (clientRange != null) out.addHeader("Content-Range", "bytes $start-$end/$total")
             return out
         }
         return NanoHTTPD.newFixedLengthResponse(
             Status.SERVICE_UNAVAILABLE, "text/plain", "Suno did not return audio for this song"
         )
+    }
+
+    private fun passThrough(resp: okhttp3.Response, body: okhttp3.ResponseBody, mime: String): Response {
+        val status = if (resp.code == 206) Status.PARTIAL_CONTENT else Status.OK
+        val length = body.contentLength()
+        // Closing this stream (NanoHTTPD does when done or when Sonos hangs up) releases the upstream call.
+        val stream = body.byteStream()
+        val out = if (length >= 0) NanoHTTPD.newFixedLengthResponse(status, mime, stream, length)
+        else NanoHTTPD.newChunkedResponse(status, mime, stream)
+        passHeaders.forEach { h -> resp.header(h)?.let { out.addHeader(h, it) } }
+        return out
+    }
+
+    private fun java.io.InputStream.skipFully(n: Long) {
+        var left = n
+        while (left > 0) {
+            val skipped = skip(left)
+            if (skipped <= 0) { if (read() < 0) return; left-- } else left -= skipped
+        }
+    }
+
+    /** Reads at most [limit] bytes, then reports end of stream; closing closes the source. */
+    private class LimitedInputStream(private val src: java.io.InputStream, private var limit: Long) : java.io.InputStream() {
+        override fun read(): Int = if (limit <= 0) -1 else src.read().also { if (it >= 0) limit-- }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (limit <= 0) return -1
+            val n = src.read(b, off, minOf(len.toLong(), limit).toInt())
+            if (n > 0) limit -= n
+            return n
+        }
+        override fun close() = src.close()
     }
 
     companion object {

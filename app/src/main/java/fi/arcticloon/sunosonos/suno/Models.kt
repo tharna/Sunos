@@ -31,7 +31,7 @@ data class Song(
 }
 
 /** An album or playlist. */
-data class Collection(val id: String, val name: String, val coverUrl: String?)
+data class Collection(val id: String, val name: String, val coverUrl: String?, val count: Int? = null)
 
 data class Page<T>(val items: List<T>, val nextCursor: String?)
 

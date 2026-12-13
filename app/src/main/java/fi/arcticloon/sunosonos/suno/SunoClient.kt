@@ -112,7 +112,8 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
     }
 
     private fun <T> JSONObject.page(map: (JSONObject) -> T?): Page<T> {
-        val arr = optJSONArray("items")
+        // Song lists use "items"; albums-list and playlists-list use "albums" / "playlists".
+        val arr = listOf("items", "playlists", "albums", "clips", "songs").firstNotNullOfOrNull { optJSONArray(it) }
         val items = buildList { if (arr != null) for (i in 0 until arr.length()) map(arr.getJSONObject(i))?.let(::add) }
         return Page(items, optString("next_cursor").ifBlank { null })
     }
@@ -150,6 +151,7 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
         name = o.optString("name").ifBlank { o.optString("title").ifBlank { "Untitled" } },
         coverUrl = listOf("image_large_url", "image_url", "cover_image_large_url", "cover_image_url")
             .firstNotNullOfOrNull { o.optString(it).ifBlank { null } },
+        count = o.optInt("clip_count", -1).takeIf { it >= 0 },
     )
 
     companion object {
