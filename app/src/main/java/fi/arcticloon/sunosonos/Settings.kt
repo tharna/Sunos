@@ -108,6 +108,20 @@ class Settings(context: Context) {
         get() = prefs.getInt("relay_port", 8787)
         set(v) = prefs.edit { putInt("relay_port", v) }
 
+    // --- Playback ----------------------------------------------------------------------
+    /**
+     * "capture": play in Suno's web player on this phone and send the sound to the speaker.
+     * "direct": stream song files to the speaker (Suno currently refuses this for suno.com songs).
+     */
+    var playbackMode: String
+        get() = str("playback_mode", "capture")
+        set(v) = put("playback_mode", v)
+
+    /** How the live stream URI is given to Sonos: "mp3radio" (x-rincon-mp3radio://), "aac" (aac://), "http". */
+    var liveUriStyle: String
+        get() = str("live_uri_style", "mp3radio")
+        set(v) = put("live_uri_style", v)
+
     // --- Look -----------------------------------------------------------------
     /** "system" (phosphor when dark, daylight when light), "phosphor" or "daylight". */
     var theme: String

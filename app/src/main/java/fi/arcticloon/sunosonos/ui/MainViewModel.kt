@@ -5,6 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import fi.arcticloon.sunosonos.App
 import fi.arcticloon.sunosonos.relay.Relay
+import fi.arcticloon.sunosonos.sonos.SonosXml
+import fi.arcticloon.sunosonos.capture.CaptureService
+import fi.arcticloon.sunosonos.capture.CapturePlayer
 import fi.arcticloon.sunosonos.relay.RelayService
 import fi.arcticloon.sunosonos.sonos.NowPlaying
 import fi.arcticloon.sunosonos.sonos.Room
@@ -46,7 +49,20 @@ data class UiState(
     val playlistsGranted: Boolean = false,
     /** The user asked for playlists but Suno's sign-in didn't grant it. */
     val playlistsDeclined: Boolean = false,
+    // --- capture mode
+    val playbackMode: String = "capture",
+    val liveUriStyle: String = "mp3radio",
+    val captureRunning: Boolean = false,
+    val captureLevel: Float = 0f,
+    val captureStatus: String? = null,
+    /** suno.com is open full-screen in the player's WebView (to sign in). */
+    val webOpen: Boolean = false,
 )
+
+sealed interface UiEvent {
+    /** Ask for record-audio permission and the "start recording or casting" consent. */
+    data object RequestCapture : UiEvent
+}
 
 enum class NoticeKind { Ok, Err, Info }
 data class Notice(val text: String, val kind: NoticeKind)
@@ -60,7 +76,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Songs this app has queued, so now-playing can show their real title and cover. */
     private val known = java.util.concurrent.ConcurrentHashMap<String, Song>()
 
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<UiEvent>(extraBufferCapacity = 4)
+    val events: kotlinx.coroutines.flow.SharedFlow<UiEvent> = _events
+
+    /** Songs waiting for the capture consent before they can start. */
+    private var pendingCapture: List<Song>? = null
+
     private val _state = MutableStateFlow(UiState(
+        playbackMode = settings.playbackMode, liveUriStyle = settings.liveUriStyle,
         signedIn = settings.signedIn, theme = settings.theme,
         playlistsWanted = settings.playlistsWanted, playlistsGranted = settings.playlistsGranted,
     ))
@@ -78,6 +101,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (suno.hasToken) loadSongs()
         pollNowPlaying()
         viewModelScope.launch { RelayService.running.collect { r -> _state.update { it.copy(relayRunning = r) } } }
+        viewModelScope.launch {
+            CaptureService.state.collect { c ->
+                _state.update { it.copy(captureRunning = c.running, captureLevel = c.level) }
+                c.error?.let { e -> notify("Capture stopped: $e", NoticeKind.Err) }
+            }
+        }
+        viewModelScope.launch {
+            CapturePlayer.state.collect { p ->
+                _state.update { it.copy(captureStatus = p.status) }
+                if (capturing) p.current?.let { song ->
+                    _state.update { st ->
+                        st.copy(nowPlaying = NowPlaying(trackUri = null, title = song.title, artist = song.artist,
+                            artUrl = song.coverUrl, playing = p.playing, volume = st.nowPlaying?.volume))
+                    }
+                }
+            }
+        }
     }
 
     // --- Suno sign-in --------------------------------------------------------------
@@ -203,6 +243,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addToQueue(song: Song) = launchSafe {
+        if (capturing) {
+            CapturePlayer.enqueue(song)
+            return@launchSafe notify("Added “${song.title}” to the queue", NoticeKind.Ok)
+        }
         val (room, base) = prepare()
         known[song.id] = song
         sonos.playSongs(room, listOf(song), { fi.arcticloon.sunosonos.relay.StreamUrl.of(base, it) }, append = true)
@@ -223,6 +267,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun playNow(songs: List<Song>) {
         songs.forEach { known[it.id] = it }
         if (songs.isEmpty()) return notify("Nothing to play", NoticeKind.Err)
+        if (settings.playbackMode == "capture") return playCaptured(songs)
         _state.update { it.copy(busy = true) }
         try {
             val (room, base) = prepare()
@@ -233,6 +278,76 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(busy = false) }
         }
     }
+
+    // --- capture mode ------------------------------------------------------------------
+    /** True while capture mode is sending Suno's player to the speaker. */
+    private val capturing: Boolean get() = settings.playbackMode == "capture" && CaptureService.state.value.running
+
+    private suspend fun playCaptured(songs: List<Song>) {
+        if (!CaptureService.state.value.running) {
+            pendingCapture = songs
+            _events.emit(UiEvent.RequestCapture)
+            return
+        }
+        startOnSpeaker(songs)
+    }
+
+    /** The activity got the consent: start capturing, then play what was waiting. */
+    fun onCaptureGranted(resultCode: Int, data: android.content.Intent) = launchSafe {
+        CaptureService.start(getApplication(), resultCode, data)
+        repeat(50) {
+            if (CaptureService.state.value.running || CaptureService.state.value.error != null) return@repeat
+            delay(100)
+        }
+        if (!CaptureService.state.value.running) error(CaptureService.state.value.error ?: "Capture didn't start")
+        pendingCapture?.let { startOnSpeaker(it) }
+        pendingCapture = null
+    }
+
+    fun onCaptureDenied(what: String) {
+        pendingCapture = null
+        notify("Capture mode needs $what. Nothing was sent to the speaker.", NoticeKind.Err)
+    }
+
+    private suspend fun startOnSpeaker(songs: List<Song>) {
+        _state.update { it.copy(busy = true) }
+        try {
+            val (room, base) = prepare()
+            CapturePlayer.play(songs)
+            val uri = SonosXml.liveUri("$base/live.aac", settings.liveUriStyle)
+            val current = runCatching { sonos.currentUri(room) }.getOrNull()
+            if (current != uri) sonos.playStream(room, uri, "Sunos") else sonos.play(room)
+            notify("Playing ${songs.size} song${if (songs.size == 1) "" else "s"} through Suno's player on ${room.name}", NoticeKind.Ok)
+        } finally {
+            _state.update { it.copy(busy = false) }
+        }
+    }
+
+    fun stopCapture() = launchSafe {
+        CapturePlayer.stop()
+        CaptureService.stop(getApplication())
+        _state.value.room?.let { runCatching { sonos.stopPlayback(it) } }
+        _state.update { it.copy(nowPlaying = null) }
+        notify("Stopped sending to the speaker", NoticeKind.Info)
+    }
+
+    fun setPlaybackMode(mode: String) {
+        if (mode != "capture" && CaptureService.state.value.running) stopCapture()
+        settings.playbackMode = mode
+        _state.update { it.copy(playbackMode = mode) }
+    }
+
+    fun setLiveUriStyle(style: String) {
+        settings.liveUriStyle = style
+        _state.update { it.copy(liveUriStyle = style) }
+    }
+
+    fun openSunoWeb() {
+        CapturePlayer.openSignIn()
+        _state.update { it.copy(webOpen = true) }
+    }
+
+    fun closeSunoWeb() = _state.update { it.copy(webOpen = false) }
 
     /** Pick the room and make sure the relay is up. Returns the room and relay base URL. */
     private suspend fun prepare(): Pair<Room, String> {
@@ -257,13 +372,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePlay() = launchSafe {
+        if (capturing) {
+            if (CapturePlayer.state.value.playing) CapturePlayer.pause() else CapturePlayer.resume()
+            return@launchSafe
+        }
         val room = _state.value.room ?: return@launchSafe
         if (_state.value.nowPlaying?.playing == true) sonos.pause(room) else sonos.play(room)
         refreshNowPlaying()
     }
 
-    fun next() = launchSafe { _state.value.room?.let { sonos.next(it); refreshNowPlaying() } }
-    fun previous() = launchSafe { _state.value.room?.let { sonos.previous(it); refreshNowPlaying() } }
+    fun next() = launchSafe {
+        if (capturing) CapturePlayer.next() else _state.value.room?.let { sonos.next(it); refreshNowPlaying() }
+    }
+    fun previous() = launchSafe {
+        if (capturing) CapturePlayer.previous() else _state.value.room?.let { sonos.previous(it); refreshNowPlaying() }
+    }
     fun setVolume(v: Int) = launchSafe { _state.value.room?.let { sonos.setVolume(it, v) } }
 
     fun stopRelay() = RelayService.stop(getApplication())
@@ -303,6 +426,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshNowPlaying() {
         val room = _state.value.room ?: return
         val raw = sonos.nowPlaying(room)
+        if (capturing) {
+            // Title and cover come from Suno's player; only the volume comes from the speaker.
+            _state.update { st -> st.copy(nowPlaying = st.nowPlaying?.copy(volume = raw.volume)) }
+            return
+        }
         val id = raw.trackUri?.let(::parseSongIdOrNull)
         val song = id?.let { known[it] ?: _state.value.songs.firstOrNull { s -> s.id == it } }
         val np = if (song != null) raw.copy(title = song.title, artist = song.artist, artUrl = song.coverUrl ?: raw.artUrl)

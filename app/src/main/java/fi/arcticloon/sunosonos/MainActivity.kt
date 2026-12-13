@@ -2,24 +2,75 @@ package fi.arcticloon.sunosonos
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import fi.arcticloon.sunosonos.capture.CapturePlayer
 import fi.arcticloon.sunosonos.ui.MainScreen
 import fi.arcticloon.sunosonos.ui.MainViewModel
+import fi.arcticloon.sunosonos.ui.UiEvent
+import fi.arcticloon.sunosonos.ui.segoy.Hairline
 import fi.arcticloon.sunosonos.ui.segoy.SegoyTheme
 import fi.arcticloon.sunosonos.ui.segoy.Sg
+import fi.arcticloon.sunosonos.ui.segoy.SgButton
+import fi.arcticloon.sunosonos.ui.segoy.SgButtonKind
+import fi.arcticloon.sunosonos.ui.segoy.SgText
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+
+    /** Step 2 of capture consent: Android's "start recording or casting" dialog. */
+    private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == RESULT_OK && data != null) vm.onCaptureGranted(r.resultCode, data)
+        else vm.onCaptureDenied("permission to record this app's sound")
+    }
+
+    /** Step 1 of capture consent: playback capture runs on the record-audio permission. */
+    private val micLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) askProjection() else vm.onCaptureDenied("the record-audio permission")
+    }
+
+    private fun askProjection() {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        projectionLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    private fun requestCapture() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            askProjection()
+        } else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,6 +78,12 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         }
         if (savedInstanceState == null) handleIntent(intent)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.events.collect { e -> when (e) { UiEvent.RequestCapture -> requestCapture() } }
+            }
+        }
 
         val settings = (application as App).settings
         setContent {
@@ -39,7 +96,31 @@ class MainActivity : ComponentActivity() {
                     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                     onDispose { }
                 }
-                MainScreen(vm, settings)
+                Box(Modifier.fillMaxSize()) {
+                    MainScreen(vm, settings)
+
+                    // Suno's web player. Normally a hidden 1-dp view (it must be attached to play);
+                    // full screen while the user signs in to suno.com.
+                    if (state.webOpen) {
+                        BackHandler { vm.closeSunoWeb() }
+                        Column(Modifier.fillMaxSize().background(Sg.colors.bg).statusBarsPadding()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                SgButton("‹ done", { vm.closeSunoWeb() }, kind = SgButtonKind.Ghost)
+                                SgText("suno.com sign-in", style = Sg.title, color = Sg.colors.fgStrong)
+                            }
+                            Hairline()
+                            AndroidView(
+                                factory = { ctx -> CapturePlayer.view(ctx) },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    } else {
+                        AndroidView(
+                            factory = { ctx -> CapturePlayer.view(ctx) },
+                            modifier = Modifier.size(1.dp).alpha(0.01f),
+                        )
+                    }
+                }
             }
         }
     }

@@ -92,8 +92,22 @@ class Sonos(private val context: Context) {
             }
         }
 
+    /** Play a live stream (capture mode) as a radio station. */
+    suspend fun playStream(room: Room, uri: String, title: String) = withContext(Dispatchers.IO) {
+        soap(room.coordinatorIp, AVT_PATH, AVT, "SetAVTransportURI",
+            "InstanceID" to "0", "CurrentURI" to uri, "CurrentURIMetaData" to SonosXml.didlRadio(title))
+        soap(room.coordinatorIp, AVT_PATH, AVT, "Play", "InstanceID" to "0", "Speed" to "1")
+        Unit
+    }
+
+    /** The URI the speaker is currently playing (to see whether it's still on our live stream). */
+    suspend fun currentUri(room: Room): String? = withContext(Dispatchers.IO) {
+        soap(room.coordinatorIp, AVT_PATH, AVT, "GetMediaInfo", "InstanceID" to "0")["CurrentURI"]
+    }
+
     suspend fun play(room: Room) = avt(room, "Play", "Speed" to "1")
     suspend fun pause(room: Room) = avt(room, "Pause")
+    suspend fun stopPlayback(room: Room) = avt(room, "Stop")
     suspend fun next(room: Room) = avt(room, "Next")
     suspend fun previous(room: Room) = avt(room, "Previous")
 

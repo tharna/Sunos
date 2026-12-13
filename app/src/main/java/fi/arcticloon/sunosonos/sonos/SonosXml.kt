@@ -42,6 +42,25 @@ object SonosXml {
         }
     }
 
+    /** Metadata for a live stream, so Sonos treats it as a radio station. */
+    fun didlRadio(title: String): String =
+        "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
+            "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" " +
+            "xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" " +
+            "xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">" +
+            "<item id=\"sunos-live\" parentID=\"-1\" restricted=\"true\">" +
+            "<dc:title>${esc(title)}</dc:title>" +
+            "<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>" +
+            "<desc id=\"cdudn\" nameSpace=\"urn:schemas-rinconnetworks-com:metadata-1-0/\">SA_RINCON65031_</desc>" +
+            "</item></DIDL-Lite>"
+
+    /** The URI Sonos gets for the live stream, in the chosen style. */
+    fun liveUri(httpUrl: String, style: String): String = when (style) {
+        "aac" -> "aac://$httpUrl"
+        "http" -> httpUrl
+        else -> "x-rincon-mp3radio://" + httpUrl.removePrefix("http://")
+    }
+
     fun envelope(serviceType: String, action: String, args: List<Pair<String, String>>): String =
         buildString {
             append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")

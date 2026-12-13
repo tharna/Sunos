@@ -88,6 +88,17 @@ class Relay(
 
     private fun serveInner(session: IHTTPSession): Response {
         val path = session.uri
+        if (path == "/live.aac") {
+            // Capture mode: live AAC of Suno's player on this phone, like an internet radio station.
+            val icy = session.headers["icy-metadata"] == "1"
+            lastUpstream = "live, ${fi.arcticloon.sunosonos.capture.LiveStream.listenerCount + 1} listener(s)" + if (icy) ", titles" else ""
+            return NanoHTTPD.newChunkedResponse(Status.OK, "audio/aac",
+                fi.arcticloon.sunosonos.capture.LiveStream.subscribe(icy)).apply {
+                addHeader("icy-name", "Sunos")
+                addHeader("Cache-Control", "no-cache")
+                if (icy) addHeader("icy-metaint", fi.arcticloon.sunosonos.capture.Adts.ICY_METAINT.toString())
+            }
+        }
         if (path == "/health") {
             return NanoHTTPD.newFixedLengthResponse(Status.OK, "application/json", "{\"ok\":true}")
         }

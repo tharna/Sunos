@@ -295,6 +295,21 @@ private fun NowPlayingPanel(state: UiState, vm: MainViewModel) {
             }
             if (np.playing) SgBadge("▸ playing", SgTone.Claude) else SgBadge("paused")
         }
+        if (state.captureRunning) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = Sg.space.space4, end = Sg.space.space1, top = Sg.space.space2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val cells = (state.captureLevel * 10).toInt().coerceIn(0, 10)
+                SgText("capture ", style = Sg.small, color = c.fgMuted)
+                SgText("▮".repeat(cells) + "▯".repeat(10 - cells), style = Sg.small,
+                    color = if (cells > 0) c.ok else c.fgMuted, maxLines = 1,
+                    modifier = Modifier.semantics { contentDescription = "capture level ${cells * 10}%" })
+                SgText("  " + (state.captureStatus ?: if (cells > 0) "sound" else "silent"), style = Sg.small,
+                    color = c.fgMuted, maxLines = 1, modifier = Modifier.weight(1f))
+                SgButton("stop", { vm.stopCapture() }, kind = SgButtonKind.Ghost)
+            }
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Sg.space.space2),
             verticalAlignment = Alignment.CenterVertically,
@@ -394,6 +409,30 @@ fun SettingsScreen(settings: Settings, state: UiState, vm: MainViewModel, onClos
                             else -> "needs suno's library:write permission; turning on signs in again"
                         },
                     )
+                }
+
+                Section("playback")
+                listOf(
+                    "capture" to "plays in suno's own player on this phone and sends the sound to the speaker",
+                    "direct" to "streams song files to the speaker; suno currently refuses this for suno.com songs",
+                ).forEachIndexed { i, (id, meta) ->
+                    SgOption(i + 1, id, selected = state.playbackMode == id, meta = meta) { vm.setPlaybackMode(id) }
+                }
+                if (state.playbackMode == "capture") {
+                    Paragraph("Private songs play only when this app is signed in to suno.com too " +
+                        "(separate from Sign in with Suno above). Public songs play without it. " +
+                        "Keep Sunos open while playing; the screen can turn off.")
+                    Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2)) {
+                        SgButton("Sign in to suno.com", { vm.openSunoWeb() })
+                    }
+                    SgLabel("stream address style", Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2))
+                    listOf(
+                        "mp3radio" to "x-rincon-mp3radio:// (default)",
+                        "aac" to "aac:// (try if the speaker won't play)",
+                        "http" to "plain http://",
+                    ).forEachIndexed { i, (id, meta) ->
+                        SgOption(i + 1, id, selected = state.liveUriStyle == id, meta = meta) { vm.setLiveUriStyle(id) }
+                    }
                 }
 
                 Section("relay")

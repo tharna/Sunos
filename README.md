@@ -16,6 +16,22 @@ The app follows the [Segoy design system](https://github.com/tharna/segoy/tree/m
   * *Built-in* (default): the phone runs the relay as a foreground service with a notification. The phone must stay on the same Wi-Fi while music plays.
   * *External*: point the app at the always-on `suno-sonos` Docker relay (from the Python project). Then the phone is just a remote, and playback continues if you leave home.
 
+## Capture mode (default)
+
+Suno doesn't let other apps stream suno.com songs (its API answers *"This app can't stream suno.com songs. Play the song at its song_url."*), so by default Sunos plays songs **in Suno's own web player** inside the app and sends the sound to the speaker:
+
+1. Suno's player plays the song page (`suno.com/song/<id>`) in a hidden WebView. Sunos only presses play/pause and moves to the next song when one ends; it never reads or downloads the audio file.
+2. Android's playback capture records **only this app's** sound. You approve it once with the record-audio permission and Android's "start recording or casting" prompt.
+3. The phone encodes the sound to AAC (256 kbps). The relay serves it at `/live.aac` like an internet radio station, with ICY titles so the speaker shows the current song.
+4. The speaker plays that stream. Queue, next/previous and pause go through Suno's player; volume goes to the speaker.
+
+Notes:
+* **Private songs** need this app signed in to suno.com as well (*settings → playback → Sign in to suno.com*). Public songs play without it.
+* **The phone does the playing:** keep Sunos open on the same Wi-Fi as the speaker (the screen can turn off). Expect a few seconds of delay; seeking isn't available.
+* **Stream address style:** if the speaker won't play the stream, try *aac://* or *plain http://* under *settings → playback*.
+
+"Direct" mode (streaming song files) is still there, for songs Suno lets apps stream.
+
 ## How it works
 
 ```
