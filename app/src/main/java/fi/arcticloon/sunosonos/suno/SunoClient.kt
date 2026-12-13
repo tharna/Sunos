@@ -31,14 +31,14 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
     private val sessionLock = Mutex()
     @Volatile private var sessionId: String? = null
 
-    private class Unauthorized : Exception("Suno sign-in expired")
+    private class Unauthorized(val reason: String?, val scope: String?) : Exception("Suno refused the sign-in")
     private class SessionGone : Exception("Suno session lost")
 
     private suspend fun post(body: String): okhttp3.Response = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(settings.mcpUrl)
             .header("Authorization", "Bearer ${settings.accessToken}")
             .header("Accept", "application/json, text/event-stream")
-            .apply { sessionId?.let { header("Mcp-Session-Id", it) } }
+            .apply { sessionId?.takeIf { it.isNotEmpty() }?.let { header("Mcp-Session-Id", it) } }
             .post(body.toRequestBody(JSON))
             .build()
         App.http.newCall(req).execute()
@@ -48,7 +48,7 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
         if (sessionId != null) return@withLock
         val id = ids.getAndIncrement()
         post(McpLogic.request(id, "initialize", McpLogic.initializeParams(BuildConfig.VERSION_NAME))).use { resp ->
-            if (resp.code == 401) throw Unauthorized()
+            if (resp.code == 401 || resp.code == 403) throw refusal(resp.code, resp.header("WWW-Authenticate"))
             if (!resp.isSuccessful) error("Suno MCP initialize failed (HTTP ${resp.code})")
             sessionId = resp.header("Mcp-Session-Id") ?: ""
             withContext(Dispatchers.IO) { resp.body?.string() }
@@ -63,13 +63,15 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
         try {
             ensureSession()
             val id = ids.getAndIncrement()
+            var challenge: String? = null
             val (code, contentType, body) = post(McpLogic.request(id, "tools/call", McpLogic.toolCallParams(name, args)))
                 .use { resp ->
+                    challenge = resp.header("WWW-Authenticate")
                     Triple(resp.code, resp.header("Content-Type"),
                         withContext(Dispatchers.IO) { resp.body?.string().orEmpty() })
                 }
             when {
-                code == 401 -> throw Unauthorized()
+                code == 401 || code == 403 -> throw refusal(code, challenge, body)
                 code == 404 && !sessionId.isNullOrEmpty() -> throw SessionGone()
                 code !in 200..299 -> error("Suno $name failed (HTTP $code)")
             }
@@ -77,13 +79,31 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
             return McpLogic.toolPayload(msg)
         } catch (e: Unauthorized) {
             sessionId = null
-            if (retry && auth.refreshIfNeeded(force = true)) return tool(name, args, retry = false)
-            throw IllegalStateException("Suno sign-in expired. Sign in again in settings.")
+            if (e.scope != null) {
+                neededScope = e.scope
+                settings.lastAuthError = "needs scope: ${e.scope}" + (e.reason?.let { " ($it)" } ?: "")
+                throw IllegalStateException("Suno wants more access (${e.scope}). Tap Sign in with Suno again.")
+            }
+            if (retry && settings.canRefresh && auth.refreshIfNeeded(force = true)) return tool(name, args, retry = false)
+            settings.lastAuthError = e.reason ?: "HTTP 401 with no reason given"
+            throw IllegalStateException("Suno refused the sign-in: ${e.reason ?: "no reason given"}. See settings → advanced.")
         } catch (e: SessionGone) {
             sessionId = null
             if (retry) return tool(name, args, retry = false)
             throw IllegalStateException(e.message)
         }
+    }
+
+    /** Scope Suno asked for in a 401/403 challenge; the next sign-in requests it too. */
+    @Volatile var neededScope: String? = null
+        private set
+
+    private fun refusal(code: Int, challenge: String?, body: String = ""): Unauthorized {
+        val reason = OAuthLogic.errorFrom(challenge)
+            ?: body.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it).optJSONObject("error")?.optString("message") }.getOrNull() ?: it.take(160) }
+            ?: "HTTP $code"
+        val scope = OAuthLogic.scopeFrom(challenge)?.takeIf { code == 403 || "insufficient_scope" in (challenge ?: "") }
+        return Unauthorized("HTTP $code · $reason", scope)
     }
 
     private fun <T> JSONObject.page(map: (JSONObject) -> T?): Page<T> {

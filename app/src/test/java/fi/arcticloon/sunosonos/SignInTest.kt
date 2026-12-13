@@ -41,10 +41,28 @@ class SignInTest {
         assertNull(OAuthLogic.resourceMetadataFrom("Bearer realm=\"x\""))
     }
 
+    @Test fun challengeDetails() {
+        val h = "Bearer error=\"insufficient_scope\", error_description=\"needs mcp\", scope=\"mcp library:read\", " +
+            "resource_metadata=\"https://api.suno.com/.well-known/oauth-protected-resource/mcp\""
+        assertEquals("mcp library:read", OAuthLogic.scopeFrom(h))
+        assertEquals("insufficient_scope: needs mcp", OAuthLogic.errorFrom(h))
+        assertNull(OAuthLogic.errorFrom("Bearer realm=\"x\""))
+    }
+
+    @Test fun jwtClaimsForDiagnostics() {
+        // header.payload.signature with payload {"aud":"https://api.suno.com/mcp","scope":"library:read"}
+        val payload = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"aud":"https://api.suno.com/mcp","scope":"library:read"}""".toByteArray())
+        val claims = OAuthLogic.jwtClaims("eyJhbGciOiJub25lIn0.$payload.sig")!!
+        assertEquals("https://api.suno.com/mcp", claims.getString("aud"))
+        assertNull(OAuthLogic.jwtClaims("opaque-token"))
+    }
+
     @Test fun scopesNeverIncludeGeneration() {
         assertEquals(
-            "library:read library:search offline_access",
-            OAuthLogic.chooseScopes(listOf("audio:create", "library:read", "library:search", "download", "offline_access")),
+            "mcp library:read library:search account:read offline_access",
+            OAuthLogic.chooseScopes(listOf("audio:create", "mcp", "library:read", "library:search", "library:write",
+                "download", "account:read", "offline_access")),
         )
         assertNull(OAuthLogic.chooseScopes(null))
         assertNull(OAuthLogic.chooseScopes(listOf("audio:create")))

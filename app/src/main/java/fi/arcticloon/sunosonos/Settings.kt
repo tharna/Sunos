@@ -57,6 +57,20 @@ class Settings(context: Context) {
         get() = str("oauth_redirect_uri")
         set(v) = put("oauth_redirect_uri", v)
 
+    /** The exact resource id Suno's metadata names; tokens are requested for it. */
+    var oauthResource: String
+        get() = str("oauth_resource").ifBlank { mcpUrl }
+        set(v) = put("oauth_resource", v)
+
+    /** Diagnostics shown under settings → advanced. */
+    var authDiagnostics: String
+        get() = str("auth_diag")
+        set(v) = put("auth_diag", v)
+
+    var lastAuthError: String
+        get() = str("last_auth_error")
+        set(v) = put("last_auth_error", v)
+
     val signedIn: Boolean get() = accessToken.isNotBlank()
     val canRefresh: Boolean get() = refreshToken.isNotBlank() && oauthTokenEndpoint.isNotBlank()
 

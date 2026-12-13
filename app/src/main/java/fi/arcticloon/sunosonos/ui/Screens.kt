@@ -335,6 +335,12 @@ fun SettingsScreen(settings: Settings, state: UiState, vm: MainViewModel, onClos
                             hint = "only if you have a token from elsewhere; it can't be refreshed")
                         SgButton("Use this token", { vm.useManualToken(manualToken); manualToken = "" },
                             enabled = manualToken.isNotBlank())
+                        SgLabel("sign-in diagnostics")
+                        val diag = settings.authDiagnostics.ifBlank { "no sign-in yet" }
+                        val lastError = settings.lastAuthError
+                        SgText(diag + if (lastError.isNotBlank()) "\nlast error  $lastError" else "",
+                            style = Sg.code, color = c.fg,
+                            modifier = Modifier.fillMaxWidth().background(c.surface).padding(Sg.space.space3))
                     }
                 }
 

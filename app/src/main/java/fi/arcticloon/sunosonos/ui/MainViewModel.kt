@@ -67,7 +67,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun signIn() = launchSafe {
         _state.update { it.copy(signingIn = true) }
         try {
-            auth.signIn()
+            auth.signIn(extraScope = suno.neededScope)
             _state.update { it.copy(signedIn = true) }
             notify("Signed in to Suno", NoticeKind.Ok)
             loadSongs()

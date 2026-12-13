@@ -34,23 +34,31 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
     class AuthError(message: String) : Exception(message)
 
     private data class Metadata(
+        val issuer: String,
+        val resource: String,
         val authorizationEndpoint: String,
         val tokenEndpoint: String,
         val registrationEndpoint: String?,
         val scope: String?,
+        val scopesSupported: List<String>?,
     )
 
     private val refreshLock = Mutex()
 
-    suspend fun signIn() {
-        val meta = discover()
+    suspend fun signIn(extraScope: String? = null) {
+        val discovered = discover()
+        val meta = if (extraScope == null) discovered else discovered.copy(
+            scope = (discovered.scope.orEmpty().split(' ') + extraScope.split(' ')).filter { it.isNotBlank() }.distinct().joinToString(" ")
+        )
+        settings.oauthResource = meta.resource
+        settings.lastAuthError = ""
         val redirectUri = "http://127.0.0.1:$CALLBACK_PORT/callback"
         val clientId = ensureClient(meta, redirectUri)
         val verifier = OAuthLogic.randomToken(48)
         val state = OAuthLogic.randomToken(16)
         val url = OAuthLogic.authorizeUrl(
             meta.authorizationEndpoint, clientId, redirectUri, OAuthLogic.codeChallenge(verifier),
-            state, meta.scope, settings.mcpUrl,
+            state, meta.scope, meta.resource,
         )
 
         val callback = CallbackServer(state).apply { start(NanoHTTPD.SOCKET_READ_TIMEOUT, true) }
@@ -63,6 +71,7 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
                 .add("redirect_uri", redirectUri)
                 .add("code_verifier", verifier))
             settings.oauthTokenEndpoint = meta.tokenEndpoint
+            recordDiagnostics(meta)
         } finally {
             callback.stop()
         }
@@ -82,13 +91,16 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
 
     // --- discovery -------------------------------------------------------------------
     private suspend fun discover(): Metadata = withContext(Dispatchers.IO) {
-        // 1. Ask the MCP server; a 401 should point at its protected-resource metadata.
-        val hinted = runCatching {
+        // 1. Ask the MCP server; a 401 should point at its protected-resource metadata and
+        //    may name the scopes it wants (MCP scope selection).
+        val challenge = runCatching {
             App.http.newCall(Request.Builder().url(settings.mcpUrl)
                 .post("""{"jsonrpc":"2.0","id":0,"method":"ping"}""".toRequestBody(JSON))
                 .header("Accept", "application/json, text/event-stream").build()
-            ).execute().use { OAuthLogic.resourceMetadataFrom(it.header("WWW-Authenticate")) }
+            ).execute().use { it.header("WWW-Authenticate") }
         }.getOrNull()
+        val hinted = OAuthLogic.resourceMetadataFrom(challenge)
+        val challengeScope = OAuthLogic.scopeFrom(challenge)
 
         val candidates = listOfNotNull(hinted) + OAuthLogic.protectedResourceCandidates(settings.mcpUrl)
         val resource = candidates.firstNotNullOfOrNull(::getJson)
@@ -99,13 +111,17 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
 
         val asMeta = OAuthLogic.authServerCandidates(issuer).firstNotNullOfOrNull(::getJson)
             ?: throw AuthError("Couldn't read Suno's sign-in server details at $issuer.")
+        val supported = scopes ?: asMeta.optJSONArray("scopes_supported")?.strings()
         Metadata(
+            issuer = issuer,
+            resource = resource.optString("resource").ifBlank { settings.mcpUrl },
+            scopesSupported = supported,
             authorizationEndpoint = asMeta.optString("authorization_endpoint").ifBlank { null }
                 ?: throw AuthError("Sign-in server has no authorization endpoint."),
             tokenEndpoint = asMeta.optString("token_endpoint").ifBlank { null }
                 ?: throw AuthError("Sign-in server has no token endpoint."),
             registrationEndpoint = asMeta.optString("registration_endpoint").ifBlank { null },
-            scope = OAuthLogic.chooseScopes(scopes ?: asMeta.optJSONArray("scopes_supported")?.strings()),
+            scope = challengeScope ?: OAuthLogic.chooseScopes(supported),
         )
     }
 
@@ -144,7 +160,7 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
     // --- tokens ----------------------------------------------------------------------
     private suspend fun exchange(tokenEndpoint: String, clientId: String, form: FormBody.Builder) =
         withContext(Dispatchers.IO) {
-            form.add("client_id", clientId).add("resource", settings.mcpUrl)
+            form.add("client_id", clientId).add("resource", settings.oauthResource)
             settings.oauthClientSecret.takeIf { it.isNotBlank() }?.let { form.add("client_secret", it) }
             App.http.newCall(Request.Builder().url(tokenEndpoint).post(form.build())
                 .header("Accept", "application/json").build()
@@ -152,6 +168,7 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) throw AuthError("Sign-in failed (HTTP ${resp.code}): ${text.take(200)}")
                 val json = JSONObject(text)
+                grantedScope = json.optString("scope")
                 settings.accessToken = json.getString("access_token")
                 json.optString("refresh_token").ifBlank { null }?.let { settings.refreshToken = it }
                 val expiresIn = json.optLong("expires_in", 0)
@@ -187,6 +204,24 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
             <body style="background:#070A08;color:#A3F0B5;font:15px/24px monospace;padding:32px 16px">
             <p>$line</p><p><a style="color:#86BDFF" href="sunos://signed-in">› back to sunos</a></p></body>""",
         )
+    }
+
+    private var grantedScope: String = ""
+
+    private fun recordDiagnostics(meta: Metadata) {
+        val claims = OAuthLogic.jwtClaims(settings.accessToken)
+        settings.authDiagnostics = buildString {
+            appendLine("issuer      ${meta.issuer}")
+            appendLine("resource    ${meta.resource}")
+            appendLine("supported   ${meta.scopesSupported?.joinToString(" ") ?: "(not published)"}")
+            appendLine("requested   ${meta.scope ?: "(none)"}")
+            appendLine("granted     ${grantedScope.ifBlank { "(not reported)" }}")
+            if (claims != null) {
+                appendLine("token aud   ${claims.opt("aud") ?: "-"}")
+                appendLine("token scope ${claims.opt("scope") ?: claims.opt("scp") ?: "-"}")
+            } else appendLine("token       opaque (not a JWT)")
+            append("client      ${settings.oauthClientId.take(12)}…")
+        }
     }
 
     private fun JSONArray.strings() = (0 until length()).map { getString(it) }

@@ -11,9 +11,26 @@ import java.util.Base64
  */
 object OAuthLogic {
 
+    private fun param(header: String?, name: String): String? =
+        header?.let { Regex("""(?:^|[\s,])$name\s*=\s*"([^"]*)"""").find(it)?.groupValues?.get(1) }
+
     /** resource_metadata="…" from a WWW-Authenticate header, if present. */
-    fun resourceMetadataFrom(wwwAuthenticate: String?): String? =
-        wwwAuthenticate?.let { Regex("""resource_metadata\s*=\s*"([^"]+)"""").find(it)?.groupValues?.get(1) }
+    fun resourceMetadataFrom(wwwAuthenticate: String?): String? = param(wwwAuthenticate, "resource_metadata")
+
+    /** scope="…" a server asks for in its challenge (MCP scope selection / step-up). */
+    fun scopeFrom(wwwAuthenticate: String?): String? = param(wwwAuthenticate, "scope")?.ifBlank { null }
+
+    /** Human-readable reason from a Bearer challenge, e.g. "invalid_token: audience mismatch". */
+    fun errorFrom(wwwAuthenticate: String?): String? {
+        val error = param(wwwAuthenticate, "error") ?: return null
+        return listOfNotNull(error, param(wwwAuthenticate, "error_description")).joinToString(": ")
+    }
+
+    /** Claims of a JWT access token (for diagnostics only; never trusted). Null if it isn't a JWT. */
+    fun jwtClaims(token: String): org.json.JSONObject? = runCatching {
+        val part = token.split('.').takeIf { it.size == 3 }?.get(1) ?: return null
+        org.json.JSONObject(String(Base64.getUrlDecoder().decode(part.padEnd((part.length + 3) / 4 * 4, '='))))
+    }.getOrNull()
 
     private fun split(url: String): Pair<String, String> {
         val m = Regex("^(https?://[^/]+)(/.*)?$").find(url.trimEnd('/'))
@@ -43,11 +60,17 @@ object OAuthLogic {
         )
     }
 
-    /** Scopes to ask for: only what browsing and playing needs, never generation scopes. */
+    /**
+     * Scopes to ask for when the server's challenge doesn't name any: what browsing and
+     * playing needs plus any base/identity scope, never scopes that create, edit or spend.
+     */
     fun chooseScopes(supported: List<String>?): String? {
         if (supported.isNullOrEmpty()) return null
-        val wanted = listOf("library:read", "library:search", "offline_access")
-        return supported.filter { it in wanted }.ifEmpty { null }?.joinToString(" ")
+        val wanted = setOf("library:read", "library:search", "offline_access", "openid", "profile", "mcp", "mcp:access", "account:read")
+        val writeWords = listOf("create", "write", "edit", "delete", "generate", "upload", "download", "upgrade", "like")
+        return supported.filter { s ->
+            s in wanted || (s.endsWith(":read") && writeWords.none { it in s })
+        }.ifEmpty { null }?.joinToString(" ")
     }
 
     private val rng = SecureRandom()
