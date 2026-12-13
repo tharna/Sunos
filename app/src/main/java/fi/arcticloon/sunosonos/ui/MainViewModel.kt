@@ -54,6 +54,9 @@ data class UiState(
     val playbackMode: String = "capture",
     val liveUriStyle: String = "mp3radio",
     val captureSource: String = "app",
+    val captureOnlySuno: Boolean = true,
+    /** The Suno app found on this phone, e.g. "Suno (com.suno.android)"; null if none. */
+    val sunoAppLabel: String? = null,
     val captureRunning: Boolean = false,
     val captureLevel: Float = 0f,
     val captureStatus: String? = null,
@@ -88,6 +91,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(UiState(
         playbackMode = settings.playbackMode, liveUriStyle = settings.liveUriStyle, captureSource = settings.captureSource,
+        captureOnlySuno = settings.captureOnlySuno,
+        sunoAppLabel = fi.arcticloon.sunosonos.capture.SunoApp.find(app)?.let { "${it.label} (${it.packageName})" },
         signedIn = settings.signedIn, theme = settings.theme,
         playlistsWanted = settings.playlistsWanted, playlistsGranted = settings.playlistsGranted,
     ))
@@ -333,6 +338,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _events.emit(UiEvent.RequestCapture)
     }
 
+    fun setCaptureOnlySuno(on: Boolean) {
+        if (CaptureService.state.value.running) stopCapture()
+        settings.captureOnlySuno = on
+        _state.update { it.copy(captureOnlySuno = on) }
+    }
+
     fun setCaptureSource(source: String) {
         if (CaptureService.state.value.running) stopCapture()
         settings.captureSource = source
@@ -341,7 +352,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The activity got the consent: start capturing, then play what was waiting. */
     fun onCaptureGranted(resultCode: Int, data: android.content.Intent) = launchSafe {
-        CaptureService.start(getApplication(), resultCode, data, anyApp = fromApp)
+        val sunoApp = if (fromApp && settings.captureOnlySuno) fi.arcticloon.sunosonos.capture.SunoApp.find(getApplication()) else null
+        if (fromApp && settings.captureOnlySuno && sunoApp == null) {
+            notify("Couldn't find the Suno app, so recording any app's music. Install the Suno app, or turn off 'only the Suno app'.", NoticeKind.Info)
+        }
+        CaptureService.start(getApplication(), resultCode, data, anyApp = fromApp, onlyUid = sunoApp?.uid ?: -1)
         repeat(50) {
             if (CaptureService.state.value.running || CaptureService.state.value.error != null) return@repeat
             delay(100)

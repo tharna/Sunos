@@ -430,6 +430,14 @@ fun SettingsScreen(settings: Settings, state: UiState, vm: MainViewModel, onClos
                         SgOption(i + 1, id, selected = state.captureSource == id, meta = meta) { vm.setCaptureSource(id) }
                     }
                     if (state.captureSource == "app") {
+                        SgToggle(
+                            "Only the Suno app", state.captureOnlySuno, { vm.setCaptureOnlySuno(it) },
+                            meta = when {
+                                !state.captureOnlySuno -> "records any app that allows it, including other music, videos and games"
+                                state.sunoAppLabel != null -> "records only ${state.sunoAppLabel}"
+                                else -> "! suno app not found on this phone; recording any app instead"
+                            },
+                        )
                         Paragraph("Tap a song in Sunos and it opens in the Suno app; or just play anything in the " +
                             "Suno app and tap Start casting. If the capture meter stays empty, the Suno app doesn't " +
                             "allow recording; then try the built-in player.")

@@ -126,6 +126,11 @@ class Settings(context: Context) {
         get() = str("capture_source", "app")
         set(v) = put("capture_source", v)
 
+    /** In "app" capture: record only the Suno app (true) or any app that allows recording. */
+    var captureOnlySuno: Boolean
+        get() = prefs.getBoolean("capture_only_suno", true)
+        set(v) = prefs.edit { putBoolean("capture_only_suno", v) }
+
     /** How the live stream URI is given to Sonos: "mp3radio" (x-rincon-mp3radio://), "aac" (aac://), "http". */
     var liveUriStyle: String
         get() = str("live_uri_style", "mp3radio")
