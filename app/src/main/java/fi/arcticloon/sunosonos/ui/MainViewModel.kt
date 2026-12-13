@@ -118,7 +118,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onCaptureGranted(resultCode: Int, data: Intent) = launchSafe {
         val suno = if (settings.captureOnlySuno) SunoApp.find(getApplication()) else null
         if (settings.captureOnlySuno && suno == null) {
-            notify("Suno app not found, so recording any app's music.", NoticeKind.Info)
+            // Never fall back to recording everything while "only the Suno app" is on.
+            error("Suno app not found on this phone, so nothing was recorded. Install the Suno app, " +
+                "or turn off 'only the Suno app' in settings to cast any app.")
         }
         CaptureService.start(getApplication(), resultCode, data, anyApp = true, onlyUid = suno?.uid ?: -1)
         for (i in 0 until 50) {

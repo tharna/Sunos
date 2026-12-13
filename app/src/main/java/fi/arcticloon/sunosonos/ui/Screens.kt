@@ -183,7 +183,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onClose: () -> Unit) {
                     meta = when {
                         !state.captureOnlySuno -> "records any app that allows it, including other music, videos and games"
                         state.sunoAppLabel != null -> "records only ${state.sunoAppLabel}"
-                        else -> "! suno app not found on this phone; recording any app instead"
+                        else -> "! suno app not found on this phone; casting won't start until it's installed or this is off"
                     },
                 )
 
