@@ -71,11 +71,23 @@ class Settings(context: Context) {
         get() = str("last_auth_error")
         set(v) = put("last_auth_error", v)
 
+    /** The user turned playlists on (sign-in then also asks for library:write). Remembered. */
+    var playlistsWanted: Boolean
+        get() = prefs.getBoolean("playlists_wanted", false)
+        set(v) = prefs.edit { putBoolean("playlists_wanted", v) }
+
+    /** Scopes Suno actually granted at the last sign-in. */
+    var grantedScope: String
+        get() = str("granted_scope")
+        set(v) = put("granted_scope", v)
+
+    val playlistsGranted: Boolean get() = PLAYLIST_SCOPE in grantedScope.split(' ')
+
     val signedIn: Boolean get() = accessToken.isNotBlank()
     val canRefresh: Boolean get() = refreshToken.isNotBlank() && oauthTokenEndpoint.isNotBlank()
 
     fun signOut() = prefs.edit {
-        remove("access_token"); remove("refresh_token"); remove("token_expires_at")
+        remove("access_token"); remove("refresh_token"); remove("token_expires_at"); remove("granted_scope")
     }
 
     // --- Sonos / relay --------------------------------------------------------------
@@ -101,4 +113,9 @@ class Settings(context: Context) {
     var theme: String
         get() = str("theme", "system")
         set(v) = put("theme", v)
+
+    companion object {
+        /** Suno lists playlists only for tokens that may also change the library. */
+        const val PLAYLIST_SCOPE = "library:write"
+    }
 }

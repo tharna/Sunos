@@ -45,11 +45,18 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
 
     private val refreshLock = Mutex()
 
+    /**
+     * Sign in. library:write (needed for playlists) is asked for only while the user has
+     * playlists turned on; otherwise it's left out, which also drops it from a new token.
+     */
     suspend fun signIn(extraScope: String? = null) {
         val discovered = discover()
-        val meta = if (extraScope == null) discovered else discovered.copy(
-            scope = (discovered.scope.orEmpty().split(' ') + extraScope.split(' ')).filter { it.isNotBlank() }.distinct().joinToString(" ")
-        )
+        val scopes = (discovered.scope.orEmpty().split(' ') + extraScope.orEmpty().split(' '))
+            .filter { it.isNotBlank() && it != Settings.PLAYLIST_SCOPE }
+            .let { if (settings.playlistsWanted) it + Settings.PLAYLIST_SCOPE else it }
+            .distinct()
+        val meta = discovered.copy(scope = scopes.joinToString(" ").ifBlank { null })
+        requestedScope = meta.scope.orEmpty()
         settings.oauthResource = meta.resource
         settings.lastAuthError = ""
         val redirectUri = "http://127.0.0.1:$CALLBACK_PORT/callback"
@@ -69,7 +76,7 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
                 .add("grant_type", "authorization_code")
                 .add("code", code)
                 .add("redirect_uri", redirectUri)
-                .add("code_verifier", verifier))
+                .add("code_verifier", verifier), initial = true)
             settings.oauthTokenEndpoint = meta.tokenEndpoint
             recordDiagnostics(meta)
         } finally {
@@ -158,7 +165,7 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
     }
 
     // --- tokens ----------------------------------------------------------------------
-    private suspend fun exchange(tokenEndpoint: String, clientId: String, form: FormBody.Builder) =
+    private suspend fun exchange(tokenEndpoint: String, clientId: String, form: FormBody.Builder, initial: Boolean = false) =
         withContext(Dispatchers.IO) {
             form.add("client_id", clientId).add("resource", settings.oauthResource)
             settings.oauthClientSecret.takeIf { it.isNotBlank() }?.let { form.add("client_secret", it) }
@@ -168,7 +175,13 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) throw AuthError("Sign-in failed (HTTP ${resp.code}): ${text.take(200)}")
                 val json = JSONObject(text)
-                grantedScope = json.optString("scope")
+                // Suno may omit "scope": after a sign-in that means "as requested"; after a refresh, unchanged.
+                val reported = json.optString("scope").ifBlank { null }
+                val granted = reported ?: if (initial) requestedScope else null
+                if (granted != null) {
+                    grantedScope = granted
+                    settings.grantedScope = granted
+                }
                 settings.accessToken = json.getString("access_token")
                 json.optString("refresh_token").ifBlank { null }?.let { settings.refreshToken = it }
                 val expiresIn = json.optLong("expires_in", 0)
@@ -207,6 +220,7 @@ class SunoAuth(private val context: Context, private val settings: Settings) {
     }
 
     private var grantedScope: String = ""
+    private var requestedScope: String = ""
 
     private fun recordDiagnostics(meta: Metadata) {
         val claims = OAuthLogic.jwtClaims(settings.accessToken)

@@ -92,8 +92,8 @@ fun MainScreen(vm: MainViewModel, settings: Settings) {
                     1 -> CollectionList(state, state.albums, "no albums yet", vm::loadAlbums, vm::signIn) {
                         sheet = SheetState.CollectionActions(it, isAlbum = true)
                     }
-                    else -> if (state.signedIn && state.playlistsNeedScope != null) {
-                        PlaylistsPermission(state, vm)
+                    else -> if (state.signedIn && !state.playlistsGranted) {
+                        PlaylistsOff(state, vm)
                     } else CollectionList(state, state.playlists, "no playlists yet", vm::loadPlaylists, vm::signIn) {
                         sheet = SheetState.CollectionActions(it, isAlbum = false)
                     }
@@ -166,24 +166,31 @@ private fun Header(state: UiState, onSpeakers: () -> Unit, onSettings: () -> Uni
 }
 
 @Composable
-private fun PlaylistsPermission(state: UiState, vm: MainViewModel) {
+private fun PlaylistsOff(state: UiState, vm: MainViewModel) {
     val c = Sg.colors
     Column(Modifier.fillMaxWidth().padding(vertical = Sg.space.space3)) {
         Row(Modifier.padding(horizontal = Sg.space.space4)) {
-            fi.arcticloon.sunosonos.ui.segoy.Glyph("!", c.warn)
-            Column {
-                SgText("Suno only lists playlists for apps that may also change your library " +
-                    "(${state.playlistsNeedScope}).", color = c.fgStrong)
-                Spacer(Modifier.height(Sg.space.space2))
-                SgText("Sunos only reads: it never creates, edits or deletes anything. " +
-                    "Allowing it means signing in again and approving one more permission.",
-                    style = Sg.small, color = c.fgMuted)
+            if (state.playlistsDeclined) {
+                fi.arcticloon.sunosonos.ui.segoy.Glyph("!", c.warn)
+                SgText("Suno didn't grant playlist access. On Suno's sign-in page, leave the " +
+                    "library permission ticked and approve.", color = c.fgStrong)
+            } else {
+                fi.arcticloon.sunosonos.ui.segoy.Glyph("※", c.fgMuted)
+                SgText("playlists are off", color = c.fgMuted)
             }
+        }
+        Spacer(Modifier.height(Sg.space.space2))
+        Row(Modifier.padding(start = Sg.space.space4 + 22.dp, end = Sg.space.space4)) {
+            SgText("Suno only lists playlists for apps that may also change your library " +
+                "(${Settings.PLAYLIST_SCOPE}). Sunos only reads: it never creates, edits or deletes anything. " +
+                "Turning playlists on signs in again with that one extra permission. " +
+                "You can turn it off any time in settings → playlists.",
+                style = Sg.small, color = c.fgMuted)
         }
         Spacer(Modifier.height(Sg.space.space3))
         if (state.signingIn) SgSpinner("Waiting for Suno sign-in…", meta = "finish it in the browser")
         else Row(Modifier.padding(start = Sg.space.space4 + 22.dp)) {
-            SgButton("Allow playlists", { vm.allowPlaylists() })
+            SgButton("Turn on playlists", { vm.setPlaylists(true) })
         }
     }
 }
@@ -373,6 +380,19 @@ fun SettingsScreen(settings: Settings, state: UiState, vm: MainViewModel, onClos
                             style = Sg.code, color = c.fg,
                             modifier = Modifier.fillMaxWidth().background(c.surface).padding(Sg.space.space3))
                     }
+                }
+
+                if (state.signedIn) {
+                    Section("playlists")
+                    SgToggle(
+                        "Playlists", state.playlistsGranted, { vm.setPlaylists(it) },
+                        meta = when {
+                            state.signingIn -> "waiting for suno sign-in…"
+                            state.playlistsGranted -> "suno granted library:write; turning off signs in again without it"
+                            state.playlistsDeclined -> "suno didn't grant it last time; turn on to try again"
+                            else -> "needs suno's library:write permission; turning on signs in again"
+                        },
+                    )
                 }
 
                 Section("relay")

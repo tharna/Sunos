@@ -79,7 +79,7 @@ class SunoClient(private val settings: Settings, private val auth: SunoAuth) {
             return try {
                 McpLogic.toolPayload(msg)
             } catch (e: MissingScopeException) {
-                neededScope = e.scope
+                if (e.scope != Settings.PLAYLIST_SCOPE) neededScope = e.scope  // playlists are opt-in
                 throw e
             }
         } catch (e: Unauthorized) {

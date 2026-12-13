@@ -41,8 +41,11 @@ data class UiState(
     val signingIn: Boolean = false,
     val theme: String = "system",
     val relayRunning: Boolean = false,
-    /** Scopes the user can grant to unlock a tab, e.g. "library:write" for playlists. */
-    val playlistsNeedScope: String? = null,
+    /** Playlists are opt-in: Suno lists them only for tokens with library:write. */
+    val playlistsWanted: Boolean = false,
+    val playlistsGranted: Boolean = false,
+    /** The user asked for playlists but Suno's sign-in didn't grant it. */
+    val playlistsDeclined: Boolean = false,
 )
 
 enum class NoticeKind { Ok, Err, Info }
@@ -57,7 +60,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Songs this app has queued, so now-playing can show their real title and cover. */
     private val known = java.util.concurrent.ConcurrentHashMap<String, Song>()
 
-    private val _state = MutableStateFlow(UiState(signedIn = settings.signedIn, theme = settings.theme))
+    private val _state = MutableStateFlow(UiState(
+        signedIn = settings.signedIn, theme = settings.theme,
+        playlistsWanted = settings.playlistsWanted, playlistsGranted = settings.playlistsGranted,
+    ))
+
+    private fun syncAuthState() = _state.update {
+        it.copy(signedIn = settings.signedIn, playlistsWanted = settings.playlistsWanted,
+            playlistsGranted = settings.playlistsGranted)
+    }
     val state: StateFlow<UiState> = _state
 
     val hasToken get() = suno.hasToken
@@ -74,7 +85,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(signingIn = true) }
         try {
             auth.signIn(extraScope = suno.neededScope)
-            _state.update { it.copy(signedIn = true) }
+            syncAuthState()
             notify("Signed in to Suno", NoticeKind.Ok)
             loadSongs()
         } finally {
@@ -84,7 +95,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signOut() {
         settings.signOut()
-        _state.update { it.copy(signedIn = false, songs = emptyList(), albums = emptyList(), playlists = emptyList()) }
+        syncAuthState()
+        _state.update { it.copy(songs = emptyList(), albums = emptyList(), playlists = emptyList()) }
         notify("Signed out of Suno", NoticeKind.Info)
     }
 
@@ -93,7 +105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.accessToken = token
         settings.refreshToken = ""
         settings.tokenExpiresAt = 0
-        _state.update { it.copy(signedIn = settings.signedIn) }
+        syncAuthState()
     }
 
     fun setTheme(theme: String) {
@@ -136,22 +148,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadAlbums() = launchSafe { _state.update { it.copy(albums = suno.albums()) } }
     fun loadPlaylists() = launchSafe {
+        if (!settings.playlistsGranted) return@launchSafe
         try {
-            _state.update { it.copy(playlists = suno.playlists(), playlistsNeedScope = null) }
+            _state.update { it.copy(playlists = suno.playlists()) }
         } catch (e: fi.arcticloon.sunosonos.suno.MissingScopeException) {
-            _state.update { it.copy(playlistsNeedScope = e.scope) }
+            // The token no longer carries the permission (e.g. revoked on Suno's side).
+            settings.grantedScope = settings.grantedScope.split(' ').filter { it != e.scope }.joinToString(" ")
+            syncAuthState()
         }
     }
 
-    /** Sign in again, also granting the scope the playlists tab needs. */
-    fun allowPlaylists() = launchSafe {
-        val scope = _state.value.playlistsNeedScope ?: "library:write"
-        _state.update { it.copy(signingIn = true) }
+    /**
+     * Turn playlists on or off. On: sign in again asking for library:write, and remember it
+     * once Suno grants it. Off: sign in again without it, so Suno drops the permission.
+     */
+    fun setPlaylists(on: Boolean) = launchSafe {
+        settings.playlistsWanted = on
+        _state.update { it.copy(signingIn = true, playlistsDeclined = false) }
         try {
-            auth.signIn(extraScope = scope)
-            notify("Playlists allowed", NoticeKind.Ok)
-            loadPlaylists()
+            auth.signIn(extraScope = suno.neededScope)
+            if (on && !settings.playlistsGranted) {
+                settings.playlistsWanted = false
+                _state.update { it.copy(playlistsDeclined = true, playlists = emptyList()) }
+                notify("Suno didn't grant playlist access", NoticeKind.Err)
+            } else if (on) {
+                notify("Playlists on", NoticeKind.Ok)
+                loadPlaylists()
+            } else {
+                _state.update { it.copy(playlists = emptyList()) }
+                notify("Playlists off: Suno's library:write permission dropped", NoticeKind.Info)
+            }
+        } catch (e: Exception) {
+            if (on) settings.playlistsWanted = false
+            throw e
         } finally {
+            syncAuthState()
             _state.update { it.copy(signingIn = false) }
         }
     }
@@ -256,7 +287,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- settings / messages -----------------------------------------------
     fun settingsChanged() {
-        _state.update { it.copy(signedIn = settings.signedIn) }
+        syncAuthState()
         if (suno.hasToken && _state.value.songs.isEmpty()) loadSongs()
     }
 
