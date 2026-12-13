@@ -20,9 +20,19 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("capture_only_suno", true)
         set(v) = prefs.edit { putBoolean("capture_only_suno", v) }
 
-    /** How the live stream URI is given to Sonos: "mp3radio" (x-rincon-mp3radio://), "aac" (aac://), "http". */
+    /** Mute the phone while casting (restored afterwards), if this phone allows it. */
+    var autoMute: Boolean
+        get() = prefs.getBoolean("auto_mute", true)
+        set(v) = prefs.edit { putBoolean("auto_mute", v) }
+
+    /** Result of the one-time check whether capture still hears sound with the phone muted: "unknown", "yes", "no". */
+    var muteWorks: String
+        get() = str("mute_works", "unknown")
+        set(v) = put("mute_works", v)
+
+    /** How the live stream URI is given to Sonos: "aac" (aac://), "mp3radio" (x-rincon-mp3radio://), "http". */
     var liveUriStyle: String
-        get() = str("live_uri_style", "mp3radio")
+        get() = str("live_uri_style", "aac")
         set(v) = put("live_uri_style", v)
 
     var relayPort: Int

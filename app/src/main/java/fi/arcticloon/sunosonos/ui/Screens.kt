@@ -127,6 +127,7 @@ private fun CastingPanel(state: UiState, vm: MainViewModel) {
                     modifier = Modifier.semantics { contentDescription = "capture level ${cells * 10}%" })
                 SgText(if (cells > 0) "  sound" else "  silent", style = Sg.small, color = c.fgMuted)
             }
+            state.muteStatus?.let { SgText(it, style = Sg.small, color = c.fgMuted) }
         }
     }
     Row(Modifier.padding(start = Sg.space.space4 + 22.dp), horizontalArrangement = Arrangement.spacedBy(Sg.space.space2)) {
@@ -187,11 +188,26 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, onClose: () -> Unit) {
                     },
                 )
 
+                SgToggle(
+                    "Mute the phone while casting", state.autoMute, { vm.setAutoMute(it) },
+                    meta = when {
+                        !state.autoMute -> "the phone plays along"
+                        state.muteWorks == "yes" -> "works on this phone · volume is restored when you stop · volume buttons control the speaker"
+                        state.muteWorks == "no" -> "! this phone silences the cast when muted, so it keeps playing"
+                        else -> "checked automatically the first time sound plays"
+                    },
+                )
+                if (state.muteWorks != "unknown") {
+                    Row(Modifier.padding(horizontal = Sg.space.space4, vertical = Sg.space.space2)) {
+                        SgButton("Test again", { vm.retestMute() })
+                    }
+                }
+
                 Section("stream address style")
                 Paragraph("If the speaker won't play the stream, try another style.")
                 listOf(
-                    "mp3radio" to "x-rincon-mp3radio:// (default)",
-                    "aac" to "aac://",
+                    "aac" to "aac:// (default)",
+                    "mp3radio" to "x-rincon-mp3radio://",
                     "http" to "plain http://",
                 ).forEachIndexed { i, (id, meta) ->
                     SgOption(i + 1, id, selected = state.liveUriStyle == id, meta = meta) { vm.setLiveUriStyle(id) }

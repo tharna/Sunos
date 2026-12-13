@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import fi.arcticloon.sunosonos.App
 import fi.arcticloon.sunosonos.capture.CaptureService
+import fi.arcticloon.sunosonos.capture.CastTarget
 import fi.arcticloon.sunosonos.capture.LiveStream
 import fi.arcticloon.sunosonos.capture.SunoApp
 import fi.arcticloon.sunosonos.relay.Relay
@@ -39,7 +40,10 @@ data class UiState(
     val captureOnlySuno: Boolean = true,
     /** The Suno app found on this phone, e.g. "Suno (com.suno.android)"; null if none. */
     val sunoAppLabel: String? = null,
-    val liveUriStyle: String = "mp3radio",
+    val liveUriStyle: String = "aac",
+    val autoMute: Boolean = true,
+    val muteWorks: String = "unknown",
+    val muteStatus: String? = null,
     val theme: String = "system",
     val notice: Notice? = null,
 )
@@ -68,6 +72,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         captureOnlySuno = settings.captureOnlySuno,
         sunoAppLabel = SunoApp.find(app)?.let { "${it.label} (${it.packageName})" },
         liveUriStyle = settings.liveUriStyle,
+        autoMute = settings.autoMute,
+        muteWorks = settings.muteWorks,
         theme = settings.theme,
     ))
     val state: StateFlow<UiState> = _state
@@ -78,7 +84,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { RelayService.running.collect { r -> _state.update { it.copy(relayRunning = r) } } }
         viewModelScope.launch {
             CaptureService.state.collect { c ->
-                _state.update { it.copy(casting = c.running, captureLevel = c.level) }
+                _state.update { it.copy(casting = c.running, captureLevel = c.level, muteStatus = c.mute,
+                    muteWorks = settings.muteWorks) }
                 c.error?.let { e -> notify("Capture stopped: $e", NoticeKind.Err) }
             }
         }
@@ -93,6 +100,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ?: rooms.firstOrNull { it.name.contains("arc", ignoreCase = true) }
                 ?: rooms.singleOrNull()
             _state.update { it.copy(rooms = rooms, room = chosen) }
+            CastTarget.room = chosen
             if (rooms.isEmpty()) notify("No Sonos speakers found. Is the phone on the same Wi-Fi?", NoticeKind.Err)
         } finally {
             _state.update { it.copy(discovering = false) }
@@ -101,6 +109,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectRoom(room: Room) {
         settings.speakerRoom = room.name
+        CastTarget.room = room
         _state.update { it.copy(room = room) }
         if (_state.value.casting) launchSafe { sendToSpeaker() }
     }
@@ -140,6 +149,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(busy = true) }
         try {
             val room = _state.value.room ?: error("Choose a speaker first")
+            CastTarget.room = room
             val ctx = getApplication<App>()
             val base = Relay.baseUrl(ctx, settings.relayPort) ?: error("Not on Wi-Fi: the speaker can't reach this phone")
             RelayService.start(ctx, room.name)
@@ -200,6 +210,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.captureOnlySuno = on
         _state.update { it.copy(captureOnlySuno = on) }
         if (CaptureService.state.value.running) notify("Stop and start casting again to apply", NoticeKind.Info)
+    }
+
+    fun setAutoMute(on: Boolean) {
+        settings.autoMute = on
+        _state.update { it.copy(autoMute = on) }
+        if (CaptureService.state.value.running) notify("Stop and start casting again to apply", NoticeKind.Info)
+    }
+
+    /** Forget the result of the mute check, so it runs again on the next cast. */
+    fun retestMute() {
+        settings.muteWorks = "unknown"
+        _state.update { it.copy(muteWorks = "unknown") }
+        notify("The phone will be tested again the next time you cast", NoticeKind.Info)
     }
 
     fun setLiveUriStyle(style: String) {

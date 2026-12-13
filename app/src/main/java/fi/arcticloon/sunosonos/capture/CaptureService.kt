@@ -45,7 +45,12 @@ class CaptureService : Service() {
         /** 0..1 peak of the last capture buffer: shows whether sound is actually captured. */
         val level: Float = 0f,
         val error: String? = null,
+        /** What auto-mute is doing, e.g. "phone muted · volume buttons control the speaker". */
+        val mute: String? = null,
     )
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private var phoneMute: PhoneMute? = null
 
     private var projection: MediaProjection? = null
     @Volatile private var anyApp = false
@@ -86,6 +91,9 @@ class CaptureService : Service() {
             stopping = false
             worker = Thread({ runCapture(mp) }, "sunos-capture").apply { start() }
             _state.value = State(running = true)
+            phoneMute = PhoneMute(this, (application as App).settings, state, scope) { msg ->
+                _state.update { it.copy(mute = msg) }
+            }.also { it.start() }
         } catch (e: Exception) {
             fail(e.message ?: e.javaClass.simpleName)
         }
@@ -198,13 +206,16 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        phoneMute?.stop()
+        phoneMute = null
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         stopping = true
         worker?.join(1500)
         worker = null
         runCatching { projection?.stop() }
         projection = null
         LiveStream.closeAll()
-        _state.update { it.copy(running = false, level = 0f) }
+        _state.update { it.copy(running = false, level = 0f, mute = null) }
         super.onDestroy()
     }
 

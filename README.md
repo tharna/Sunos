@@ -29,7 +29,8 @@ Why it works this way: Suno doesn't let other apps stream suno.com songs (its AP
 ## Settings
 
 * **Only the Suno app** (on): records just the Suno app. Turn it off to cast any app that allows recording.
-* **Stream address style:** if the speaker won't play the stream, try `aac://` or plain `http://`.
+* **Mute the phone while casting** (on): Sunos mutes the phone's media volume while casting and restores it afterwards, and the phone's volume buttons change the speaker's volume. The first time sound plays, Sunos checks that the cast still has sound with the phone muted (on some phones the recording follows the phone's volume). If it doesn't, Sunos restores the volume and remembers that this phone keeps playing. *Test again* repeats the check.
+* **Stream address style:** `aac://` by default. If the speaker won't play the stream, try `x-rincon-mp3radio://` or plain `http://`.
 * **Relay:** port (default 8787) and a log of requests. Lines from the speaker's address mean it's playing.
 * **Theme:** follows the system, or pin `phosphor` / `daylight`.
 
